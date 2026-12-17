@@ -32,8 +32,8 @@ export function primaryLinks(ast: Ast): Map<string, ChildLink> {
 export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   const direction = options.direction ?? ast.direction;
   const writing = options.writing ?? ast.writing;
-  const crossGap = options.crossGap ?? 36;
-  const generationGap = options.generationGap ?? 72;
+  const crossGap = options.crossGap ?? 54;
+  const generationGap = options.generationGap ?? 88;
   const padding = options.padding ?? 24;
   const includeTitle = options.includeTitle ?? Boolean(ast.title);
   const titleHeight = includeTitle && ast.title ? 44 : 0;
@@ -440,6 +440,76 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           union.partners.filter((p) => inComponent.has(p)).map((p) => blockOf.get(p)!),
         );
         for (const block of partnerBlocks) shiftBlock(block, -delta * 0.5);
+      }
+      for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
+    }
+
+    // Straighten: compactness is not a goal. Shift whole blocks so
+    // lines run straight instead of bending around and coming back.
+    for (let pass = 0; pass < 8; pass++) {
+      // A single child sits exactly under the union centre.
+      for (const [unionIndex, children] of childrenOfUnion) {
+        if (children.length !== 1) continue;
+        const union = ast.unions[unionIndex];
+        if (!union.partners.some((p) => inComponent.has(p))) continue;
+        const child = children[0];
+        const delta = unionCentre(unionIndex) - cross.get(child)!;
+        if (Math.abs(delta) > 0.5) shiftBlock(blockOf.get(child)!, delta);
+      }
+      // A vertical trunk must not pass through a person standing in
+      // between: shift that person's whole block aside to clear a
+      // straight channel.
+      for (const [unionIndex, children] of childrenOfUnion) {
+        const union = ast.unions[unionIndex];
+        if (!union.partners.some((p) => inComponent.has(p))) continue;
+        const partnerGens = union.partners.map((p) => generation.get(p)!);
+        const fromGen = Math.min(...partnerGens);
+        const own = new Set([...union.partners, ...children]);
+        for (const child of children) {
+          // A single child's trunk snaps to the child, so that is the
+          // channel to clear; otherwise the trunk is at the centre.
+          const trunkCross = children.length === 1 ? cross.get(child)! : unionCentre(unionIndex);
+          const childGen = generation.get(child)!;
+          for (const id of inComponent) {
+            if (own.has(id)) continue;
+            const gen = generation.get(id)!;
+            if (gen < fromGen || gen >= childGen) continue;
+            const centre = cross.get(id)!;
+            const half = crossExtentOf(id) / 2;
+            if (trunkCross <= centre - half + 2 || trunkCross >= centre + half - 2) {
+              continue;
+            }
+            const shiftRight = trunkCross + 16 - (centre - half);
+            const shiftLeft = trunkCross - 16 - (centre + half);
+            // Shift toward the side with room, so spacing enforcement
+            // does not push the block straight back.
+            const row = blocksByGen.get(gen)!;
+            const block = blockOf.get(id)!;
+            const index = row.indexOf(block);
+            const slack = (other: Block | undefined) =>
+              other === undefined
+                ? Number.POSITIVE_INFINITY
+                : Math.abs(blockCentre(other) - blockCentre(block)) -
+                  (block.halfExtent + crossGap + other.halfExtent);
+            const slackLeft = slack(row[index - 1]);
+            const slackRight = slack(row[index + 1]);
+            const canLeft = Math.abs(shiftLeft) <= slackLeft;
+            const canRight = shiftRight <= slackRight;
+            const shift =
+              canLeft && canRight
+                ? Math.abs(shiftRight) <= Math.abs(shiftLeft)
+                  ? shiftRight
+                  : shiftLeft
+                : canRight
+                  ? shiftRight
+                  : canLeft
+                    ? shiftLeft
+                    : slackRight >= slackLeft
+                      ? shiftRight
+                      : shiftLeft;
+            shiftBlock(block, shift);
+          }
+        }
       }
       for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
     }

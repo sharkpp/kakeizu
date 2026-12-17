@@ -1,6 +1,6 @@
 {
   "name": "kakeizu",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "A strict text language and dependency-free TypeScript renderer for family trees (家系図)",
   "license": "MIT",
   "files": [
