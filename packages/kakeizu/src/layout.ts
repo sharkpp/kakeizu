@@ -750,10 +750,23 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     trunkCrossByUnion.set(unionIndex, trunkCross);
   }
 
+  // Auxiliary parent links enter the child's box offset from the
+  // centre, so they never overlap the primary link's final segment
+  // (e.g. an adopted double line plus a biological single line would
+  // otherwise merge into what looks like a triple line).
+  const auxCountByChild = new Map<string, number>();
   const childEdge = (link: ChildLink, auxiliary: boolean): LayoutEdge => {
     const j = junction(link.unionIndex);
     const trunkCross = trunkCrossByUnion.get(link.unionIndex) ?? j.crossPos;
-    const childCross = cross.get(link.child)!;
+    let childCross = cross.get(link.child)!;
+    if (auxiliary) {
+      const n = auxCountByChild.get(link.child) ?? 0;
+      auxCountByChild.set(link.child, n + 1);
+      const side =
+        trunkCross < childCross ? -1 : trunkCross > childCross ? 1 : n % 2 === 0 ? -1 : 1;
+      const maxOffset = Math.max(0, crossExtentOf(link.child) / 2 - 8);
+      childCross += side * Math.min(16 + n * 12, maxOffset);
+    }
     const childMain = mainOf(link.child);
     const busMain =
       busMainByUnion.get(link.unionIndex) ??

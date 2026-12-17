@@ -678,3 +678,23 @@ child p4 of side
     expect(xs.filter((x) => x === channelX).length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("auxiliary link entry offset", () => {
+  it("enters offset from centre so lines do not overlap", () => {
+    const src = `kakeizu 1
+notation japanese
+person adopter name="養親"
+person father name="実父"
+person child name="子"
+child child of adopter relation=adopted primary=true
+child child of father
+`;
+    const { layout } = renderKakeizu(src);
+    const node = layout!.nodes.find((n) => n.person.id === "child")!;
+    const primary = layout!.edges.find((e) => e.childId === "child" && !e.auxiliary)!;
+    const aux = layout!.edges.find((e) => e.childId === "child" && e.auxiliary)!;
+    const entryX = (e: typeof primary) => e.points[e.points.length - 1].x;
+    expect(entryX(primary)).toBeCloseTo(node.cx);
+    expect(Math.abs(entryX(aux) - node.cx)).toBeGreaterThanOrEqual(12);
+  });
+});
