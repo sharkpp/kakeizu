@@ -374,9 +374,15 @@ child kid of wife + kinmei
     expect(gen("kid")).toBe(2);
     // The pinned conflict is explicit intent: no W001.
     expect(diagnostics.some((d) => d.code === "W001")).toBe(false);
-    // Partner line is an orthogonal elbow (4 points), not a diagonal.
+    // Partner line is orthogonal (elbow in the generation gap), not
+    // a diagonal.
     const partner = layout!.edges.find((e) => e.kind === "partner")!;
-    expect(partner.points.length).toBe(4);
+    expect(partner.points.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < partner.points.length; i++) {
+      const a = partner.points[i - 1];
+      const b = partner.points[i];
+      expect(a.x === b.x || a.y === b.y).toBe(true);
+    }
   });
 
   it("rejects invalid generation values", () => {

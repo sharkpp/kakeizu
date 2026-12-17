@@ -485,10 +485,17 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
         fill: string,
         bold: boolean,
       ) => {
+        // Brackets and similar glyphs rotate 90 degrees in vertical
+        // writing, so （女帝） reads top-to-bottom as ︵女帝︶.
+        const rotated = new Set("（）()「」『』【】〈〉《》［］[]｛｝{}ー〜~…‥");
         chars.forEach((ch, i) => {
+          const y = topY + i * charStep;
+          const transform = rotated.has(ch)
+            ? ` transform="rotate(90 ${num(x)} ${num(y - size * 0.35)})"`
+            : "";
           parts.push(
-            `<text x="${num(x)}" y="${num(topY + i * charStep)}" text-anchor="middle" ` +
-              `font-size="${size}"${bold ? ' font-weight="bold"' : ""} fill="${fill}">` +
+            `<text x="${num(x)}" y="${num(y)}" text-anchor="middle" ` +
+              `font-size="${size}"${bold ? ' font-weight="bold"' : ""} fill="${fill}"${transform}>` +
               `${escapeXml(ch)}</text>`,
           );
         });
@@ -510,20 +517,29 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
         drawColumn(
           noteChars.slice(0, maxChars - shown.length - 1),
           nameX,
-          11,
-          step,
-          startY + (shown.length + 1) * step,
+          11.5,
+          15,
+          startY + shown.length * step + 12,
           theme.subtext,
           false,
         );
       }
       if (person.reading) {
+        // Ruby distributed evenly over the name's height, centred on
+        // it, instead of packed at the top.
+        const rubyChars = [...person.reading];
+        const nameSpan = Math.max(0, (shown.length - 1) * step);
+        const rubyStep =
+          rubyChars.length > 1
+            ? Math.min(13, Math.max(10.5, nameSpan / (rubyChars.length - 1)))
+            : 0;
+        const rubySpan = (rubyChars.length - 1) * rubyStep;
         drawColumn(
-          [...person.reading].slice(0, Math.floor((node.height - 14) / 11)),
-          nameX + 18,
-          9.5,
-          11,
-          startY - 4,
+          rubyChars,
+          nameX + 19,
+          10,
+          rubyStep,
+          startY + (nameSpan - rubySpan) / 2,
           theme.subtext,
           false,
         );

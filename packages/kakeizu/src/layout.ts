@@ -606,6 +606,36 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     return { crossPos, mainPos };
   };
 
+  // Vertical stubs of elbow marriage lines get separate lanes per
+  // person, so lines never overlap each other (or the person's own
+  // parent drop at their centre).
+  const stubCross = new Map<string, number>();
+  {
+    const elbowUnionsOf = new Map<string, number[]>();
+    ast.unions.forEach((union, unionIndex) => {
+      if (union.partners.length !== 2) return;
+      const [a, b] = union.partners;
+      if (mainOf(a) === mainOf(b)) return;
+      for (const partner of union.partners) {
+        const list = elbowUnionsOf.get(partner) ?? [];
+        list.push(unionIndex);
+        elbowUnionsOf.set(partner, list);
+      }
+    });
+    for (const [person, list] of elbowUnionsOf) {
+      list.forEach((unionIndex, i) => {
+        let offset = (i - (list.length - 1) / 2) * 10;
+        if (Math.abs(offset) < 8 && parentsOf.has(person)) {
+          const union = ast.unions[unionIndex];
+          const other = union.partners.find((p) => p !== person)!;
+          const direction = Math.sign(cross.get(other)! - cross.get(person)!) || 1;
+          offset += direction * 10;
+        }
+        stubCross.set(`${unionIndex}:${person}`, cross.get(person)! + offset);
+      });
+    }
+  }
+
   ast.unions.forEach((union, unionIndex) => {
     if (union.partners.length !== 2) return;
     const [a, b] = union.partners;
@@ -620,8 +650,10 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         ? [toXY(cross.get(a)!, mainOf(a)), toXY(cross.get(b)!, mainOf(b))]
         : [
             toXY(cross.get(a)!, mainOf(a)),
-            toXY(cross.get(a)!, gapMain),
-            toXY(cross.get(b)!, gapMain),
+            toXY(stubCross.get(`${unionIndex}:${a}`)!, mainOf(a)),
+            toXY(stubCross.get(`${unionIndex}:${a}`)!, gapMain),
+            toXY(stubCross.get(`${unionIndex}:${b}`)!, gapMain),
+            toXY(stubCross.get(`${unionIndex}:${b}`)!, mainOf(b)),
             toXY(cross.get(b)!, mainOf(b)),
           ];
     edges.push({ kind: "partner", unionIndex, style: union.status, points });
