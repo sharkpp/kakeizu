@@ -5,12 +5,15 @@ import type {
   Diagnostic,
   Direction,
   Gender,
+  Notation,
   ParseResult,
+  PersonShape,
   PartialDate,
   Person,
   ThemeName,
   Union,
   UnionStatus,
+  Writing,
 } from "./types.js";
 
 const RESERVED = new Set([
@@ -18,6 +21,9 @@ const RESERVED = new Set([
   "title",
   "direction",
   "theme",
+  "notation",
+  "writing",
+  "legend",
   "person",
   "union",
   "child",
@@ -28,6 +34,10 @@ const RESERVED = new Set([
   "death",
   "note",
   "color",
+  "reading",
+  "badge",
+  "emphasis",
+  "shape",
   "status",
   "since",
   "until",
@@ -40,6 +50,9 @@ const THEMES = ["default", "monochrome", "warm", "cool"];
 const GENDERS = ["male", "female", "other", "unknown"];
 const UNION_STATUSES = ["married", "partner", "divorced", "separated", "widowed", "unknown"];
 const RELATIONS = ["biological", "adopted", "step", "foster", "unknown"];
+const NOTATIONS = ["standard", "japanese", "japanese-dotted"];
+const WRITINGS = ["horizontal", "vertical"];
+const SHAPES = ["box", "square"];
 
 interface Token {
   raw: string;
@@ -340,6 +353,9 @@ export function parseKakeizu(source: string): ParseResult {
     version: 1,
     direction: "top-down",
     theme: "default",
+    notation: "standard",
+    writing: "horizontal",
+    legend: false,
     persons: [],
     unions: [],
     children: [],
@@ -378,7 +394,10 @@ export function parseKakeizu(source: string): ParseResult {
     switch (head) {
       case "title":
       case "direction":
-      case "theme": {
+      case "theme":
+      case "notation":
+      case "writing":
+      case "legend": {
         if (seenDirectives.has(head)) {
           c.error("E011", `${head} が重複しています`, lineNo, tokens[0]);
           break;
@@ -396,14 +415,22 @@ export function parseKakeizu(source: string): ParseResult {
             const value = unquote(tok.raw, lineNo, tok, c);
             if (value !== null) ast.title = value;
           }
-        } else if (head === "direction") {
-          if (!DIRECTIONS.includes(tok.raw)) {
-            c.error("E010", `direction は ${DIRECTIONS.join(" / ")} のいずれかです`, lineNo, tok);
-          } else ast.direction = tok.raw as Direction;
         } else {
-          if (!THEMES.includes(tok.raw)) {
-            c.error("E010", `theme は ${THEMES.join(" / ")} のいずれかです`, lineNo, tok);
-          } else ast.theme = tok.raw as ThemeName;
+          const choices: Record<string, string[]> = {
+            direction: DIRECTIONS,
+            theme: THEMES,
+            notation: NOTATIONS,
+            writing: WRITINGS,
+            legend: ["show", "hide"],
+          };
+          const values = choices[head];
+          if (!values.includes(tok.raw)) {
+            c.error("E010", `${head} は ${values.join(" / ")} のいずれかです`, lineNo, tok);
+          } else if (head === "direction") ast.direction = tok.raw as Direction;
+          else if (head === "theme") ast.theme = tok.raw as ThemeName;
+          else if (head === "notation") ast.notation = tok.raw as Notation;
+          else if (head === "writing") ast.writing = tok.raw as Writing;
+          else ast.legend = tok.raw === "show";
         }
         break;
       }
@@ -416,7 +443,18 @@ export function parseKakeizu(source: string): ParseResult {
         const id = checkId(tokens[1], lineNo, c);
         const attrs = parseAttributes(
           tokens.slice(2),
-          ["name", "gender", "birth", "death", "note", "color"],
+          [
+            "name",
+            "gender",
+            "birth",
+            "death",
+            "note",
+            "color",
+            "reading",
+            "badge",
+            "emphasis",
+            "shape",
+          ],
           lineNo,
           c,
         );
@@ -433,8 +471,17 @@ export function parseKakeizu(source: string): ParseResult {
           birth: dateAttr(attrs, "birth", lineNo, c),
           death: dateAttr(attrs, "death", lineNo, c),
           note: stringAttr(attrs, "note", lineNo, c),
+          reading: stringAttr(attrs, "reading", lineNo, c),
+          badge: stringAttr(attrs, "badge", lineNo, c),
+          shape: enumAttr<PersonShape>(attrs, "shape", SHAPES, "box", lineNo, c),
           line: lineNo,
         };
+        const emphasis = attrs.get("emphasis");
+        if (emphasis) {
+          if (emphasis.quoted || !["true", "false"].includes(emphasis.value)) {
+            c.error("E010", "emphasis は true / false です", lineNo, emphasis.token);
+          } else person.emphasis = emphasis.value === "true";
+        }
         const color = attrs.get("color");
         if (color) {
           if (!/^#[0-9a-fA-F]{6}$/.test(color.value) || color.quoted) {

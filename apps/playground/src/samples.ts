@@ -35,6 +35,55 @@ child umi of ichiro + yuki order=2
 `,
   },
   {
+    id: "shotoku",
+    label: "聖徳太子の系図（日本式表記）",
+    source: `kakeizu 1
+title "聖徳太子の系図"
+notation japanese
+writing vertical
+theme monochrome
+
+# 天皇は emphasis + badge（丸数字）、妃は shape=square で無名の小四角
+person iname      name="蘇我稲目" reading="そがのいなめ" gender=male
+person umako      name="馬子" reading="うまこ" gender=male
+person kitashihime name="蘇我堅塩媛" gender=female shape=square
+person oane       name="蘇我小姉君" gender=female shape=square
+person ishihime   name="石姫" gender=female shape=square
+person kinmei     name="欽明" reading="きんめい" gender=male emphasis=true badge="①"
+person bidatsu    name="敏達" reading="びだつ" gender=male emphasis=true badge="②"
+person yomei      name="用明" reading="ようめい" gender=male emphasis=true badge="③"
+person sushun     name="崇峻" reading="すしゅん" gender=male emphasis=true badge="④"
+person suiko      name="推古" reading="すいこ" gender=female emphasis=true badge="⑤" note="（女帝）"
+person hashihito  name="穴穂部間人皇女" gender=female shape=square
+person shotoku    name="聖徳太子" reading="しょうとくたいし" gender=male
+person tojiko     name="刀自古郎女" gender=female shape=square
+person emishi     name="蝦夷" reading="えみし" gender=male
+person iruka      name="入鹿" reading="いるか" gender=male
+person yamashiro  name="山背大兄王" reading="やましろのおおえのおう" gender=male
+
+union kitashihime + kinmei
+union oane + kinmei
+union ishihime + kinmei
+union suiko + bidatsu
+union hashihito + yomei
+union tojiko + shotoku
+
+child umako of iname
+child kitashihime of iname
+child oane of iname
+child yomei of kitashihime + kinmei
+child suiko of kitashihime + kinmei
+child sushun of oane + kinmei
+child hashihito of oane + kinmei
+child bidatsu of ishihime + kinmei
+child shotoku of hashihito + yomei
+child emishi of umako
+child tojiko of umako
+child iruka of emishi
+child yamashiro of tojiko + shotoku
+`,
+  },
+  {
     id: "remarriage",
     label: "再婚・養子・単親",
     source: `kakeizu 1

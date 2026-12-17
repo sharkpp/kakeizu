@@ -5,6 +5,16 @@ export type ThemeName = "default" | "monochrome" | "warm" | "cool";
 export type Gender = "male" | "female" | "other" | "unknown";
 export type UnionStatus = "married" | "partner" | "divorced" | "separated" | "widowed" | "unknown";
 export type ChildRelation = "biological" | "adopted" | "step" | "foster" | "unknown";
+/**
+ * Line notation. `standard` is the renderer's own scheme; `japanese` is the
+ * double-line convention used in Japanese family trees (marriage = double
+ * line, adoption = double line); `japanese-dotted` is the dotted-line
+ * convention common in Japanese clan genealogies (marriage and adoption
+ * are dotted).
+ */
+export type Notation = "standard" | "japanese" | "japanese-dotted";
+export type Writing = "horizontal" | "vertical";
+export type PersonShape = "box" | "square";
 
 export interface Diagnostic {
   severity: "error" | "warning";
@@ -33,6 +43,14 @@ export interface Person {
   death?: PartialDate;
   note?: string;
   color?: string;
+  /** Furigana / reading of the name. */
+  reading?: string;
+  /** Short mark shown above the node, e.g. a circled number. */
+  badge?: string;
+  /** Highlight the node background (e.g. emperors, heads of house). */
+  emphasis?: boolean;
+  /** `square` draws a small unlabelled square (name kept for tooltips). */
+  shape: PersonShape;
   line: number;
 }
 
@@ -63,6 +81,9 @@ export interface Ast {
   title?: string;
   direction: Direction;
   theme: ThemeName;
+  notation: Notation;
+  writing: Writing;
+  legend: boolean;
   persons: Person[];
   unions: Union[];
   children: ChildLink[];
@@ -75,6 +96,9 @@ export interface ParseResult {
 
 export interface LayoutOptions {
   direction?: Direction;
+  writing?: Writing;
+  /** Reserve space for the legend. Default: the AST's legend flag. */
+  includeLegend?: boolean;
   nodeWidth?: number;
   nodeHeight?: number;
   /** Gap between neighbouring persons in the same generation. */
@@ -116,6 +140,7 @@ export interface Layout {
   direction: Direction;
   title?: string;
   titleHeight: number;
+  legendHeight: number;
   nodes: LayoutNode[];
   edges: LayoutEdge[];
   diagnostics: Diagnostic[];
@@ -123,6 +148,8 @@ export interface Layout {
 
 export interface RenderOptions extends LayoutOptions {
   theme?: ThemeName;
+  notation?: Notation;
+  legend?: boolean;
   /** Override the title; false hides it. */
   title?: string | false;
   /** Background colour; false for transparent. Default: theme background. */

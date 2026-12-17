@@ -254,3 +254,103 @@ child c of a + b relation=adopted
     expect(svg).toContain("stroke-dasharray");
   });
 });
+
+describe("japanese notation", () => {
+  const source = `kakeizu 1
+notation japanese
+writing vertical
+legend show
+person kinmei name="欽明" reading="きんめい" gender=male emphasis=true badge="①"
+person oane name="蘇我小姉君" gender=female shape=square
+person sushun name="崇峻" gender=male
+person adopted name="養子" gender=male
+union oane + kinmei
+child sushun of oane + kinmei
+child adopted of oane + kinmei relation=adopted
+`;
+
+  it("parses notation, writing, legend and person attributes", () => {
+    const { ast, diagnostics } = parseKakeizu(source);
+    expect(diagnostics).toEqual([]);
+    expect(ast?.notation).toBe("japanese");
+    expect(ast?.writing).toBe("vertical");
+    expect(ast?.legend).toBe(true);
+    const kinmei = ast?.persons.find((p) => p.id === "kinmei");
+    expect(kinmei?.reading).toBe("きんめい");
+    expect(kinmei?.badge).toBe("①");
+    expect(kinmei?.emphasis).toBe(true);
+    expect(ast?.persons.find((p) => p.id === "oane")?.shape).toBe("square");
+  });
+
+  it("rejects unknown notation and duplicate directives", () => {
+    const bad = parseKakeizu("kakeizu 1\nnotation french\nperson a\n");
+    expect(bad.diagnostics.some((d) => d.code === "E010")).toBe(true);
+    const dup = parseKakeizu("kakeizu 1\nwriting vertical\nwriting horizontal\nperson a\n");
+    expect(dup.diagnostics.some((d) => d.code === "E011")).toBe(true);
+    const reserved = parseKakeizu("kakeizu 1\nperson notation\n");
+    expect(reserved.diagnostics.some((d) => d.code === "E005")).toBe(true);
+  });
+
+  it("draws marriage and adoption as double lines, with legend and badge", () => {
+    const { svg } = renderKakeizu(source);
+    expect(svg).not.toBeNull();
+    // Double lines are drawn as two offset paths per segment: the marriage
+    // segment plus the adopted child's three segments give 8 paths, while
+    // the biological child is a single path.
+    const paths = svg!.match(/<path /g) ?? [];
+    expect(paths.length).toBeGreaterThanOrEqual(9);
+    expect(svg).toContain("①");
+    expect(svg).toContain('data-legend="true"');
+    expect(svg).toContain("婚姻");
+    // Square persons keep their name only as a tooltip.
+    expect(svg).toContain("<title>蘇我小姉君</title>");
+    // Vertical writing stacks name characters.
+    expect(svg).toContain(">欽</text>");
+    expect(svg).toContain(">明</text>");
+  });
+
+  it("draws dotted marriage in japanese-dotted notation", () => {
+    const { svg } = renderKakeizu(`kakeizu 1
+notation japanese-dotted
+person a gender=male
+person b gender=female
+person c
+union a + b
+child c of a + b relation=adopted
+`);
+    expect(svg).toContain('stroke-dasharray="2 4"');
+  });
+
+  it("marks divorce with an x in japanese notation", () => {
+    const { svg } = renderKakeizu(`kakeizu 1
+notation japanese
+person a
+person b
+union a + b status=divorced
+`);
+    // The x mark is a path with two subpaths.
+    expect(svg).toMatch(/<path d="M [\d.]+ [\d.]+ L [\d.]+ [\d.]+ M /);
+  });
+
+  it("hops child lines over partner lines they cross", () => {
+    // A grandchild also linked to the grandparents: the auxiliary line
+    // drops through the parents' generation and must hop over their
+    // marriage line instead of touching it.
+    const { svg, diagnostics } = renderKakeizu(`kakeizu 1
+notation japanese
+person g1 gender=male
+person g2 gender=female
+person p1 gender=male
+person p2 gender=female
+person c
+union g1 + g2
+union p1 + p2
+child p1 of g1 + g2
+child c of p1 + p2
+child c of g1 + g2 relation=step
+`);
+    expect(svg).not.toBeNull();
+    expect(diagnostics.some((d) => d.code === "W004")).toBe(true);
+    expect(svg).toContain(" A 7 7 0 0 1 ");
+  });
+});

@@ -31,20 +31,47 @@ export function primaryLinks(ast: Ast): Map<string, ChildLink> {
 
 export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   const direction = options.direction ?? ast.direction;
-  const nodeWidth = options.nodeWidth ?? 168;
-  const nodeHeight = options.nodeHeight ?? 64;
+  const writing = options.writing ?? ast.writing;
   const crossGap = options.crossGap ?? 36;
   const generationGap = options.generationGap ?? 72;
   const padding = options.padding ?? 24;
   const includeTitle = options.includeTitle ?? Boolean(ast.title);
   const titleHeight = includeTitle && ast.title ? 44 : 0;
+  const includeLegend = options.includeLegend ?? ast.legend;
+  const legendHeight = includeLegend ? 42 : 0;
 
   const vertical = direction === "top-down" || direction === "bottom-up";
-  const crossExtent = vertical ? nodeWidth : nodeHeight;
-  const mainExtent = vertical ? nodeHeight : nodeWidth;
+  // Node sizes vary: vertical writing is narrow and tall, and `shape=square`
+  // persons are small unlabelled squares.
+  const sizeOf = (person: (typeof ast.persons)[number]) => {
+    if (person.shape === "square") return { width: 30, height: 30 };
+    if (writing === "vertical") {
+      // Size the box to the name (and furigana) instead of a fixed height.
+      const nameChars = Math.max(...person.name.split("\n").map((line) => [...line].length));
+      const noteChars = person.note ? [...person.note.split("\n")[0]].length + 1 : 0;
+      const readingHeight = person.reading ? [...person.reading].length * 11 : 0;
+      const contentHeight = Math.max((nameChars + noteChars) * 19, readingHeight);
+      return {
+        width: options.nodeWidth ?? (person.reading ? 64 : 46),
+        height: options.nodeHeight ?? Math.min(190, Math.max(64, contentHeight + 30)),
+      };
+    }
+    return {
+      width: options.nodeWidth ?? 168,
+      height: options.nodeHeight ?? 64,
+    };
+  };
 
   const diagnostics: Diagnostic[] = [];
   const personById = new Map(ast.persons.map((p) => [p.id, p]));
+  const crossExtentOf = (id: string) => {
+    const size = sizeOf(personById.get(id)!);
+    return vertical ? size.width : size.height;
+  };
+  const mainExtentOf = (id: string) => {
+    const size = sizeOf(personById.get(id)!);
+    return vertical ? size.height : size.width;
+  };
   const declIndex = new Map(ast.persons.map((p, i) => [p.id, i]));
   const primary = primaryLinks(ast);
 
@@ -116,6 +143,22 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     }
   }
 
+  // Generation rows: each row is as tall as its tallest node.
+  const genHeight = new Map<number, number>();
+  for (const person of ast.persons) {
+    const gen = generation.get(person.id)!;
+    genHeight.set(gen, Math.max(genHeight.get(gen) ?? 0, mainExtentOf(person.id)));
+  }
+  const genCentre = new Map<number, number>();
+  const genTop = new Map<number, number>();
+  let mainCursor = 0;
+  for (const gen of [...genHeight.keys()].sort((a, b) => a - b)) {
+    genTop.set(gen, mainCursor);
+    genCentre.set(gen, mainCursor + genHeight.get(gen)! / 2);
+    mainCursor += genHeight.get(gen)! + generationGap;
+  }
+  const maxMain = mainCursor - generationGap;
+
   // --- Connected components (union + primary parent links). ---
   const neighbours = new Map<string, Set<string>>(ast.persons.map((p) => [p.id, new Set()]));
   const connect = (a: string, b: string) => {
@@ -151,7 +194,6 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   // --- Per-component ordering and cross-axis coordinates. ---
   const cross = new Map<string, number>();
   let componentOffset = 0;
-  let maxMain = 0;
 
   for (const component of components) {
     const inComponent = new Set(component);
@@ -174,7 +216,8 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const blocksByGen = new Map<number, Block[]>();
     const addBlock = (members: string[]) => {
       const gen = generation.get(members[0])!;
-      const extent = members.length * crossExtent + (members.length - 1) * PARTNER_GAP;
+      const extent =
+        members.reduce((sum, m) => sum + crossExtentOf(m), 0) + (members.length - 1) * PARTNER_GAP;
       const block: Block = { members, generation: gen, halfExtent: extent / 2 };
       for (const member of members) blockOf.set(member, block);
       blocksByGen.set(gen, [...(blocksByGen.get(gen) ?? []), block]);
@@ -199,8 +242,13 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       );
     }
 
-    const blockCentre = (block: Block) =>
-      block.members.reduce((sum, m) => sum + (cross.get(m) ?? 0), 0) / block.members.length;
+    const blockCentre = (block: Block) => {
+      const edges = block.members.flatMap((m) => [
+        (cross.get(m) ?? 0) - crossExtentOf(m) / 2,
+        (cross.get(m) ?? 0) + crossExtentOf(m) / 2,
+      ]);
+      return (Math.min(...edges) + Math.max(...edges)) / 2;
+    };
     const shiftBlock = (block: Block, delta: number) => {
       for (const member of block.members) {
         cross.set(member, (cross.get(member) ?? 0) + delta);
@@ -209,11 +257,11 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const placeSequentially = (blocks: Block[]) => {
       let cursor = 0;
       for (const block of blocks) {
-        const centre = cursor + block.halfExtent;
-        block.members.forEach((member, i) => {
-          const offset = (i - (block.members.length - 1) / 2) * (crossExtent + PARTNER_GAP);
-          cross.set(member, centre + offset);
-        });
+        let memberCursor = cursor;
+        for (const member of block.members) {
+          cross.set(member, memberCursor + crossExtentOf(member) / 2);
+          memberCursor += crossExtentOf(member) + PARTNER_GAP;
+        }
         cursor += block.halfExtent * 2 + crossGap;
       }
     };
@@ -297,19 +345,19 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     }
 
     // Normalise this component and pack it after the previous ones.
-    const minCross = Math.min(...component.map((id) => cross.get(id)! - crossExtent / 2));
-    const maxCross = Math.max(...component.map((id) => cross.get(id)! + crossExtent / 2));
+    const minCross = Math.min(...component.map((id) => cross.get(id)! - crossExtentOf(id) / 2));
+    const maxCross = Math.max(...component.map((id) => cross.get(id)! + crossExtentOf(id) / 2));
     for (const id of component) {
       cross.set(id, cross.get(id)! - minCross + componentOffset);
     }
     componentOffset += maxCross - minCross + crossGap * 2;
-    const maxGen = Math.max(...component.map((id) => generation.get(id)!));
-    maxMain = Math.max(maxMain, (maxGen + 1) * mainExtent + maxGen * generationGap);
   }
 
   const totalCross = componentOffset - crossGap * 2;
   const width = Math.ceil((vertical ? totalCross : maxMain) + padding * 2);
-  const height = Math.ceil((vertical ? maxMain : totalCross) + padding * 2 + titleHeight);
+  const height = Math.ceil(
+    (vertical ? maxMain : totalCross) + padding * 2 + titleHeight + legendHeight,
+  );
 
   const toXY = (crossPos: number, mainPos: number) => {
     switch (direction) {
@@ -329,19 +377,19 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         };
     }
   };
-  const mainOf = (id: string) =>
-    generation.get(id)! * (mainExtent + generationGap) + mainExtent / 2;
+  const mainOf = (id: string) => genCentre.get(generation.get(id)!)!;
 
   const nodes: LayoutNode[] = ast.persons.map((person) => {
     const centre = toXY(cross.get(person.id)!, mainOf(person.id));
+    const size = sizeOf(person);
     return {
       person,
-      x: centre.x - nodeWidth / 2,
-      y: centre.y - nodeHeight / 2,
+      x: centre.x - size.width / 2,
+      y: centre.y - size.height / 2,
       cx: centre.x,
       cy: centre.y,
-      width: nodeWidth,
-      height: nodeHeight,
+      width: size.width,
+      height: size.height,
       generation: generation.get(person.id)!,
     };
   });
@@ -365,16 +413,56 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     });
   });
 
+  // Stagger sibling buses within the generation gap so that buses from
+  // different unions do not merge into one line (which would read as
+  // "all these children share the same parents").
+  const busMainByUnion = new Map<number, number>();
+  {
+    const byChildGen = new Map<number, number[]>();
+    for (const unionIndex of childrenOfUnion.keys()) {
+      const children = childrenOfUnion.get(unionIndex)!;
+      const gen = generation.get(children[0])!;
+      byChildGen.set(gen, [...(byChildGen.get(gen) ?? []), unionIndex]);
+    }
+    for (const [gen, unionIndexes] of byChildGen) {
+      const ranges = unionIndexes.map((unionIndex) => {
+        const j = junction(unionIndex);
+        const childCrosses = childrenOfUnion.get(unionIndex)!.map((child) => cross.get(child)!);
+        return {
+          unionIndex,
+          min: Math.min(j.crossPos, ...childCrosses),
+          max: Math.max(j.crossPos, ...childCrosses),
+        };
+      });
+      ranges.sort((a, b) => a.min - b.min);
+      const levelEnds: number[] = [];
+      for (const range of ranges) {
+        let level = levelEnds.findIndex((end) => end < range.min - 4);
+        if (level === -1) {
+          level = levelEnds.length;
+          levelEnds.push(range.max);
+        } else {
+          levelEnds[level] = range.max;
+        }
+        const levels = Math.max(1, Math.floor(generationGap / 16));
+        const slot = level % levels;
+        busMainByUnion.set(range.unionIndex, genTop.get(gen)! - generationGap + 14 + slot * 16);
+      }
+    }
+  }
+
   const childEdge = (link: ChildLink, auxiliary: boolean): LayoutEdge => {
     const j = junction(link.unionIndex);
     const childCross = cross.get(link.child)!;
     const childMain = mainOf(link.child);
-    const busMain = childMain - mainExtent / 2 - generationGap / 2;
+    const busMain =
+      busMainByUnion.get(link.unionIndex) ??
+      genTop.get(generation.get(link.child)!)! - generationGap / 2;
     const points = [
       toXY(j.crossPos, j.mainPos),
       toXY(j.crossPos, busMain),
       toXY(childCross, busMain),
-      toXY(childCross, childMain - mainExtent / 2),
+      toXY(childCross, childMain - mainExtentOf(link.child) / 2),
     ];
     // Drop consecutive duplicates (single child straight below the union).
     const deduped = points.filter(
@@ -400,6 +488,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     direction,
     title: includeTitle ? ast.title : undefined,
     titleHeight,
+    legendHeight,
     nodes,
     edges,
     diagnostics,

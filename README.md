@@ -34,6 +34,14 @@ child ichiro of taro + hanako
 人物・婚姻（union）・親子（child）を ID で参照する。再婚・離婚・養子・
 単親・部分的な日付（`birth=1952`、`birth=~1900`、`birth=unknown`）に対応。
 
+日本の系図の慣習にも対応する。`notation japanese` で婚姻・養子を二重線
+（＝／‖）に、`notation japanese-dotted` で氏族系図式の点線に切り替えられ、
+`writing vertical` で縦書き＋ふりがな（`reading`）、無名の配偶者は
+`shape=square` の小四角、天皇・当主などは `emphasis=true` と `badge="①"` で
+強調できる。プレイグランドのサンプル「聖徳太子の系図（日本式表記）」が
+その組み合わせ例。線が交差する箇所は半円で跳び越し、`legend show` で
+凡例も描ける。
+
 ## ライブラリの使い方
 
 ```ts

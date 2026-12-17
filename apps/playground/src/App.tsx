@@ -81,7 +81,7 @@ function MySelect(props: {
   );
 }
 
-/** Replace or insert a `direction` / `theme` directive in the source. */
+/** Replace or insert a directive (direction / theme / notation / writing) in the source. */
 function setDirective(source: string, key: string, value: string): string {
   const lines = source.split("\n");
   const index = lines.findIndex((line) => new RegExp(`^\\s*${key}\\s+\\S+\\s*(#.*)?$`).test(line));
@@ -364,6 +364,8 @@ export default function App() {
 
   const direction = result.ast?.direction ?? "top-down";
   const theme = result.ast?.theme ?? "default";
+  const notation = result.ast?.notation ?? "standard";
+  const writing = result.ast?.writing ?? "horizontal";
 
   return (
     <div className="app">
@@ -407,6 +409,25 @@ export default function App() {
               { id: "cool", label: "寒色" },
             ]}
             onChange={(value) => setSource((s) => setDirective(s, "theme", value))}
+          />
+          <MySelect
+            label="線の表記"
+            value={notation}
+            options={[
+              { id: "standard", label: "標準" },
+              { id: "japanese", label: "日本式（二重線）" },
+              { id: "japanese-dotted", label: "日本式（点線）" },
+            ]}
+            onChange={(value) => setSource((s) => setDirective(s, "notation", value))}
+          />
+          <MySelect
+            label="文字"
+            value={writing}
+            options={[
+              { id: "horizontal", label: "横書き" },
+              { id: "vertical", label: "縦書き" },
+            ]}
+            onChange={(value) => setSource((s) => setDirective(s, "writing", value))}
           />
           <Button
             className="btn icon-btn"

@@ -3,6 +3,8 @@ import { parseKakeizu } from "./parser.js";
 import type {
   Ast,
   Diagnostic,
+  LayoutEdge,
+  Notation,
   PartialDate,
   RenderOptions,
   RenderResult,
@@ -20,6 +22,7 @@ interface Theme {
   female: string;
   other: string;
   unknown: string;
+  emphasis: string;
 }
 
 const THEMES: Record<ThemeName, Theme> = {
@@ -34,6 +37,7 @@ const THEMES: Record<ThemeName, Theme> = {
     female: "#d1607a",
     other: "#7a6fd0",
     unknown: "#9aa3ad",
+    emphasis: "#d9ecec",
   },
   monochrome: {
     background: "#ffffff",
@@ -46,6 +50,7 @@ const THEMES: Record<ThemeName, Theme> = {
     female: "#111111",
     other: "#111111",
     unknown: "#888888",
+    emphasis: "#cfe8e2",
   },
   warm: {
     background: "#fdf8f0",
@@ -58,6 +63,7 @@ const THEMES: Record<ThemeName, Theme> = {
     female: "#c44b4b",
     other: "#8a6d3b",
     unknown: "#b3a08c",
+    emphasis: "#f3e2c7",
   },
   cool: {
     background: "#f2f7fb",
@@ -70,21 +76,135 @@ const THEMES: Record<ThemeName, Theme> = {
     female: "#8a5fb0",
     other: "#2ba88a",
     unknown: "#93a9b5",
+    emphasis: "#d3e6f2",
   },
 };
 
-const DASH: Record<string, string | undefined> = {
-  married: undefined,
-  partner: undefined,
-  widowed: undefined,
-  divorced: "6 4",
-  separated: "6 4",
-  unknown: "2 4",
-  biological: undefined,
-  adopted: "6 4",
-  step: "2 4",
-  foster: "8 3 2 3",
-};
+interface Stroke {
+  lines: 1 | 2;
+  dash?: string;
+  mark?: "x";
+}
+
+const SOLID: Stroke = { lines: 1 };
+const DOUBLE: Stroke = { lines: 2 };
+const DASHED: Stroke = { lines: 1, dash: "6 4" };
+const DOTTED: Stroke = { lines: 1, dash: "2 4" };
+const DASH_DOT: Stroke = { lines: 1, dash: "8 3 2 3" };
+
+/**
+ * Line style for an edge under a notation. Japanese family trees draw
+ * marriage as a double line and adoption as a double line (japanese), or
+ * both as dotted lines (japanese-dotted, common in clan genealogies).
+ */
+function edgeStroke(edge: LayoutEdge, notation: Notation): Stroke {
+  if (edge.kind === "partner") {
+    switch (notation) {
+      case "japanese":
+        if (edge.style === "married" || edge.style === "widowed") return DOUBLE;
+        if (edge.style === "divorced") return { lines: 2, mark: "x" };
+        if (edge.style === "separated") return { lines: 2, dash: "6 4" };
+        if (edge.style === "partner") return SOLID;
+        return DOTTED;
+      case "japanese-dotted":
+        if (edge.style === "divorced") return { lines: 1, dash: "2 4", mark: "x" };
+        return DOTTED;
+      default:
+        if (edge.style === "divorced" || edge.style === "separated") return DASHED;
+        if (edge.style === "unknown") return DOTTED;
+        return SOLID;
+    }
+  }
+  switch (edge.style) {
+    case "adopted":
+      return notation === "japanese" ? DOUBLE : notation === "japanese-dotted" ? DOTTED : DASHED;
+    case "step":
+      return notation === "japanese-dotted" ? DASHED : DOTTED;
+    case "foster":
+      return DASH_DOT;
+    case "unknown":
+      return DOTTED;
+    default:
+      return SOLID;
+  }
+}
+
+type Point = { x: number; y: number };
+
+/** Interior crossings between two axis-aligned segments. */
+function segmentCrossing(a1: Point, a2: Point, b1: Point, b2: Point): Point | null {
+  const aVertical = a1.x === a2.x;
+  const bVertical = b1.x === b2.x;
+  if (aVertical === bVertical) return null;
+  const v = aVertical ? [a1, a2] : [b1, b2];
+  const h = aVertical ? [b1, b2] : [a1, a2];
+  const x = v[0].x;
+  const y = h[0].y;
+  const between = (value: number, p: number, q: number) =>
+    value > Math.min(p, q) + 1 && value < Math.max(p, q) - 1;
+  if (between(x, h[0].x, h[1].x) && between(y, v[0].y, v[1].y)) {
+    return { x, y };
+  }
+  return null;
+}
+
+/**
+ * Path for a single-line edge. Where a child line crosses a partner line,
+ * it hops over with a small semicircle instead of touching, as in
+ * Japanese genealogy charts.
+ */
+function edgePath(edge: LayoutEdge, partnerEdges: LayoutEdge[]): string {
+  const points = edge.points;
+  let d = `M ${num(points[0].x)} ${num(points[0].y)}`;
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1];
+    const to = points[i];
+    const crossings: { point: Point; distance: number }[] = [];
+    if (edge.kind === "child") {
+      for (const partner of partnerEdges) {
+        for (let j = 1; j < partner.points.length; j++) {
+          const crossing = segmentCrossing(from, to, partner.points[j - 1], partner.points[j]);
+          if (crossing) {
+            crossings.push({
+              point: crossing,
+              distance: Math.hypot(crossing.x - from.x, crossing.y - from.y),
+            });
+          }
+        }
+      }
+    }
+    crossings.sort((a, b) => a.distance - b.distance);
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const ux = length === 0 ? 0 : (to.x - from.x) / length;
+    const uy = length === 0 ? 0 : (to.y - from.y) / length;
+    const radius = 7;
+    for (const { point, distance } of crossings) {
+      if (distance <= radius + 1 || distance >= length - radius - 1) continue;
+      d += ` L ${num(point.x - ux * radius)} ${num(point.y - uy * radius)}`;
+      d += ` A ${radius} ${radius} 0 0 1 ${num(point.x + ux * radius)} ${num(point.y + uy * radius)}`;
+    }
+    d += ` L ${num(to.x)} ${num(to.y)}`;
+  }
+  return d;
+}
+
+/** Segment paths offset perpendicular to the edge, for double lines. */
+function doubleLinePaths(edge: LayoutEdge): string[] {
+  const offset = 2.6;
+  const paths: string[] = [];
+  for (const sign of [-1, 1]) {
+    for (let i = 1; i < edge.points.length; i++) {
+      const from = edge.points[i - 1];
+      const to = edge.points[i];
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      if (length === 0) continue;
+      const px = (-(to.y - from.y) / length) * offset * sign;
+      const py = ((to.x - from.x) / length) * offset * sign;
+      paths.push(`M ${num(from.x + px)} ${num(from.y + py)} L ${num(to.x + px)} ${num(to.y + py)}`);
+    }
+  }
+  return paths;
+}
 
 function escapeXml(text: string): string {
   return text
@@ -157,10 +277,14 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
   }
 
   const theme = THEMES[options.theme ?? ast.theme];
+  const notation = options.notation ?? ast.notation;
+  const writing = options.writing ?? ast.writing;
   const title = options.title === false ? undefined : (options.title ?? ast.title);
   const layout = layoutKakeizu(ast, {
     ...options,
+    writing,
     includeTitle: Boolean(title),
+    includeLegend: options.legend ?? ast.legend,
   });
   diagnostics = [...diagnostics, ...layout.diagnostics];
   const fontFamily =
@@ -187,38 +311,157 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
     );
   }
 
+  const partnerEdges = layout.edges.filter((e) => e.kind === "partner");
+  const strokeAttrs = (stroke: Stroke, auxiliary?: boolean) =>
+    `fill="none" stroke="${theme.edge}" stroke-width="1.6"` +
+    (stroke.dash ? ` stroke-dasharray="${stroke.dash}"` : "") +
+    (auxiliary ? ' opacity="0.65"' : "");
   for (const edge of layout.edges) {
-    const dash = DASH[edge.style];
-    const points = edge.points.map((p) => `${num(p.x)},${num(p.y)}`).join(" ");
-    parts.push(
-      `<polyline points="${points}" fill="none" stroke="${theme.edge}" ` +
-        `stroke-width="1.6"${dash ? ` stroke-dasharray="${dash}"` : ""}` +
-        `${edge.auxiliary ? ' opacity="0.65"' : ""}/>`,
-    );
+    const stroke = edgeStroke(edge, notation);
+    if (stroke.lines === 2) {
+      for (const d of doubleLinePaths(edge)) {
+        parts.push(`<path d="${d}" ${strokeAttrs(stroke, edge.auxiliary)}/>`);
+      }
+    } else {
+      parts.push(
+        `<path d="${edgePath(edge, partnerEdges)}" ${strokeAttrs(stroke, edge.auxiliary)}/>`,
+      );
+    }
+    if (stroke.mark === "x" && edge.points.length >= 2) {
+      const [a, b] = edge.points;
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const r = 5;
+      parts.push(
+        `<path d="M ${num(mx - r)} ${num(my - r)} L ${num(mx + r)} ${num(my + r)} ` +
+          `M ${num(mx - r)} ${num(my + r)} L ${num(mx + r)} ${num(my - r)}" ` +
+          `fill="none" stroke="${theme.edge}" stroke-width="1.6"/>`,
+      );
+    }
   }
 
+  const squareFill: Record<string, string> = {
+    male: "#dbeafe",
+    female: "#fde2e8",
+    other: "#e6e0f5",
+    unknown: "#e8eaed",
+  };
   for (const node of layout.nodes) {
     const person = node.person;
     const accent = person.color ?? theme[person.gender];
-    const nameLines = person.name.split("\n").slice(0, 2);
-    const subLines: string[] = [];
-    const span = lifeSpan(person.birth, person.death);
-    if (span) subLines.push(span);
-    if (person.note) subLines.push(person.note.split("\n")[0]);
-    const totalLines = nameLines.length + subLines.length;
-    const lineHeight = totalLines > 3 ? 16 : 19;
-    const startY = node.cy - ((totalLines - 1) * lineHeight) / 2 + 5;
-
     parts.push(`<g data-person-id="${escapeXml(person.id)}">`);
+    parts.push(`<title>${escapeXml(person.name)}</title>`);
+    if (person.badge) {
+      parts.push(
+        `<text x="${num(node.x + 11)}" y="${num(node.y - 6)}" text-anchor="middle" ` +
+          `font-size="16" font-weight="bold" fill="${theme.text}">` +
+          `${escapeXml(person.badge)}</text>`,
+      );
+    }
+    if (person.shape === "square") {
+      // Small unlabelled square, as used for unnamed spouses in Japanese
+      // genealogy charts. The name stays available as a tooltip.
+      parts.push(
+        `<rect x="${num(node.x)}" y="${num(node.y)}" width="${num(node.width)}" ` +
+          `height="${num(node.height)}" rx="3" fill="${person.color ?? squareFill[person.gender]}" ` +
+          `stroke="${accent}" stroke-width="1.4"/>`,
+      );
+      parts.push("</g>");
+      continue;
+    }
     parts.push(
       `<rect x="${num(node.x)}" y="${num(node.y)}" width="${num(node.width)}" ` +
-        `height="${num(node.height)}" rx="8" fill="${theme.nodeBackground}" ` +
+        `height="${num(node.height)}" rx="8" ` +
+        `fill="${person.emphasis ? theme.emphasis : theme.nodeBackground}" ` +
         `stroke="${theme.nodeBorder}" stroke-width="1.4"/>`,
     );
+    if (writing === "vertical") {
+      const columns = person.name.split("\n").slice(0, 2);
+      const note = person.note?.split("\n")[0];
+      const charSize = 16;
+      const step = 19;
+      const mainColumn = [...columns[0]];
+      const noteChars = note ? [...note] : [];
+      const totalChars = mainColumn.length + (noteChars.length ? noteChars.length + 1 : 0);
+      const maxChars = Math.max(1, Math.floor((node.height - 14) / step));
+      const startY = node.cy - ((Math.min(totalChars, maxChars) - 1) * step) / 2 + 6;
+      const nameX = node.cx - (person.reading ? 7 : 0) + (columns.length > 1 ? 11 : 0);
+      const drawColumn = (
+        chars: string[],
+        x: number,
+        size: number,
+        charStep: number,
+        topY: number,
+        fill: string,
+        bold: boolean,
+      ) => {
+        chars.forEach((ch, i) => {
+          parts.push(
+            `<text x="${num(x)}" y="${num(topY + i * charStep)}" text-anchor="middle" ` +
+              `font-size="${size}"${bold ? ' font-weight="bold"' : ""} fill="${fill}">` +
+              `${escapeXml(ch)}</text>`,
+          );
+        });
+      };
+      const shown = mainColumn.slice(0, maxChars);
+      drawColumn(shown, nameX, charSize, step, startY, theme.text, true);
+      if (columns.length > 1) {
+        drawColumn(
+          [...columns[1]].slice(0, maxChars),
+          nameX - 22,
+          charSize,
+          step,
+          startY,
+          theme.text,
+          true,
+        );
+      }
+      if (noteChars.length && shown.length < maxChars) {
+        drawColumn(
+          noteChars.slice(0, maxChars - shown.length - 1),
+          nameX,
+          11,
+          step,
+          startY + (shown.length + 1) * step,
+          theme.subtext,
+          false,
+        );
+      }
+      if (person.reading) {
+        drawColumn(
+          [...person.reading].slice(0, Math.floor((node.height - 14) / 11)),
+          nameX + 18,
+          9.5,
+          11,
+          startY - 4,
+          theme.subtext,
+          false,
+        );
+      }
+      const span = lifeSpan(person.birth, person.death);
+      if (span) {
+        parts.push(
+          `<text x="${num(node.cx)}" y="${num(node.y + node.height - 5)}" ` +
+            `text-anchor="middle" font-size="9" fill="${theme.subtext}">` +
+            `${escapeXml(fitText(span, 9, node.width - 6))}</text>`,
+        );
+      }
+      parts.push("</g>");
+      continue;
+    }
     parts.push(
       `<rect x="${num(node.x)}" y="${num(node.y + 6)}" width="5" ` +
         `height="${num(node.height - 12)}" rx="2.5" fill="${accent}"/>`,
     );
+    const nameLines = person.name.split("\n").slice(0, 2);
+    const subLines: { text: string; size: number }[] = [];
+    if (person.reading) subLines.push({ text: person.reading, size: 10 });
+    const span = lifeSpan(person.birth, person.death);
+    if (span) subLines.push({ text: span, size: 11 });
+    if (person.note) subLines.push({ text: person.note.split("\n")[0], size: 11 });
+    const totalLines = nameLines.length + subLines.length;
+    const lineHeight = totalLines > 3 ? 15 : 19;
+    const startY = node.cy - ((totalLines - 1) * lineHeight) / 2 + 5;
     nameLines.forEach((line, i) => {
       parts.push(
         `<text x="${num(node.cx + 3)}" y="${num(startY + i * lineHeight)}" ` +
@@ -229,9 +472,76 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
     subLines.forEach((line, i) => {
       parts.push(
         `<text x="${num(node.cx + 3)}" y="${num(startY + (nameLines.length + i) * lineHeight)}" ` +
-          `text-anchor="middle" font-size="11" fill="${theme.subtext}">` +
-          `${escapeXml(fitText(line, 11, node.width - 22))}</text>`,
+          `text-anchor="middle" font-size="${line.size}" fill="${theme.subtext}">` +
+          `${escapeXml(fitText(line.text, line.size, node.width - 22))}</text>`,
       );
+    });
+    parts.push("</g>");
+  }
+
+  if (layout.legendHeight > 0) {
+    const items: { label: string; stroke: Stroke }[] =
+      notation === "japanese"
+        ? [
+            { label: "婚姻", stroke: DOUBLE },
+            { label: "離婚", stroke: { lines: 2, mark: "x" } },
+            { label: "実子", stroke: SOLID },
+            { label: "養子", stroke: DOUBLE },
+            { label: "継子・不明", stroke: DOTTED },
+          ]
+        : notation === "japanese-dotted"
+          ? [
+              { label: "婚姻", stroke: DOTTED },
+              { label: "実子", stroke: SOLID },
+              { label: "養子", stroke: DOTTED },
+              { label: "継子", stroke: DASHED },
+            ]
+          : [
+              { label: "婚姻", stroke: SOLID },
+              { label: "離婚・別居", stroke: DASHED },
+              { label: "実子", stroke: SOLID },
+              { label: "養子", stroke: DASHED },
+              { label: "継子・不明", stroke: DOTTED },
+            ];
+    const sampleWidth = 36;
+    const itemWidths = items.map((item) => sampleWidth + 6 + textWidth(item.label, 11));
+    const totalWidth = itemWidths.reduce((a, b) => a + b, 0) + (items.length - 1) * 18;
+    const scale = Math.min(1, (layout.width - 32) / totalWidth);
+    let x = (layout.width - totalWidth * scale) / 2;
+    const y = layout.height - layout.legendHeight / 2;
+    parts.push('<g data-legend="true">');
+    items.forEach((item, i) => {
+      const w = sampleWidth * scale;
+      const fakeEdge: LayoutEdge = {
+        kind: "partner",
+        unionIndex: -1,
+        style: "married",
+        points: [
+          { x, y },
+          { x: x + w, y },
+        ],
+      };
+      if (item.stroke.lines === 2) {
+        for (const d of doubleLinePaths(fakeEdge)) {
+          parts.push(`<path d="${d}" ${strokeAttrs(item.stroke)}/>`);
+        }
+      } else {
+        parts.push(`<path d="${edgePath(fakeEdge, [])}" ${strokeAttrs(item.stroke)}/>`);
+      }
+      if (item.stroke.mark === "x") {
+        const mx = x + w / 2;
+        const r = 5;
+        parts.push(
+          `<path d="M ${num(mx - r)} ${num(y - r)} L ${num(mx + r)} ${num(y + r)} ` +
+            `M ${num(mx - r)} ${num(y + r)} L ${num(mx + r)} ${num(y - r)}" ` +
+            `fill="none" stroke="${theme.edge}" stroke-width="1.6"/>`,
+        );
+      }
+      parts.push(
+        `<text x="${num(x + w + 6)}" y="${num(y + 4)}" font-size="11" ` +
+          `fill="${theme.subtext}">${escapeXml(item.label)}</text>`,
+      );
+      x += (itemWidths[i] + 18) * scale;
     });
     parts.push("</g>");
   }

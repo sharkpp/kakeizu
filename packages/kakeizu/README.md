@@ -26,6 +26,8 @@ import { renderKakeizu, parseKakeizu, layoutKakeizu } from "kakeizu";
 const { svg, width, height, diagnostics } = renderKakeizu(source, {
   // direction: "left-right",
   // theme: "warm",
+  // notation: "japanese", // double-line marriage/adoption, as in Japanese charts
+  // writing: "vertical",  // vertical names with furigana (reading attr)
   // background: false, // transparent
 });
 ```

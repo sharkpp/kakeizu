@@ -29,9 +29,10 @@
   （例: `person a # 備考`）。属性値の色指定 `#rrggbb` は `color=#aabbcc` のように
   `=` の直後に書く場合に限りコメントとみなさない。
 - **ID**: `[A-Za-z_][A-Za-z0-9_-]*`。大文字小文字を区別する。
-  予約語（`kakeizu`, `title`, `direction`, `theme`, `person`, `union`, `child`,
-  `of`, `name`, `gender`, `birth`, `death`, `note`, `color`, `status`, `since`,
-  `until`, `relation`, `order`）は ID に使えない。
+  予約語（`kakeizu`, `title`, `direction`, `theme`, `notation`, `writing`,
+  `legend`, `person`, `union`, `child`, `of`, `name`, `gender`, `birth`,
+  `death`, `note`, `color`, `reading`, `badge`, `emphasis`, `shape`,
+  `status`, `since`, `until`, `relation`, `order`）は ID に使えない。
 - **文字列**: 二重引用符で囲む。使えるエスケープは `\"`, `\\`, `\n` のみ。
   それ以外の `\x` はエラー（E016）。文字列中に生の改行は書けない。
 - **属性**: `キー=値`。`=` の前後に空白を入れない。値は文字列か、空白を含まない
@@ -49,11 +50,16 @@ document    = { blank | comment } , header , { line } ;
 header      = "kakeizu" , ws , version ;              (* 最初の意味のある行 *)
 version     = "1" ;
 line        = blank | comment | statement ;
-statement   = title | direction | theme | person | union | child ;
+statement   = title | direction | theme | notation | writing | legend
+            | person | union | child ;
 title       = "title" , ws , string ;
 direction   = "direction" , ws , ( "top-down" | "bottom-up"
                                  | "left-right" | "right-left" ) ;
 theme       = "theme" , ws , ( "default" | "monochrome" | "warm" | "cool" ) ;
+notation    = "notation" , ws , ( "standard" | "japanese"
+                                | "japanese-dotted" ) ;
+writing     = "writing" , ws , ( "horizontal" | "vertical" ) ;
+legend      = "legend" , ws , ( "show" | "hide" ) ;
 person      = "person" , ws , id , { ws , attribute } ;
 union       = "union" , ws , [ id , ":" , ws ] , id , ws , "+" , ws , id ,
               { ws , attribute } ;
@@ -64,20 +70,26 @@ attribute   = key , "=" , ( string | bare-token ) ;
 
 - ヘッダは最初の意味のある行でなければならない。欠落・形式不正は E001、
   未対応バージョンは E002。
-- `title` / `direction` / `theme` は文書中に各1回まで（2回目は E011）。
+- `title` / `direction` / `theme` / `notation` / `writing` / `legend` は
+  文書中に各1回まで（2回目は E011）。既定値は `direction top-down`、
+  `theme default`、`notation standard`、`writing horizontal`、`legend hide`。
   位置はヘッダ以降どこでもよい。
 - 文のキーワード以外で始まる行は E003。
 
 ### 3.1 `person` の属性
 
-| キー     | 値                                      | 既定値      |
-| -------- | --------------------------------------- | ----------- |
-| `name`   | 文字列（表示名）                        | ID そのもの |
-| `gender` | `male` / `female` / `other` / `unknown` | `unknown`   |
-| `birth`  | 日付                                    | なし        |
-| `death`  | 日付                                    | なし        |
-| `note`   | 文字列（名前の下に小さく表示）          | なし        |
-| `color`  | `#rrggbb`（枠・アクセント色の上書き）   | テーマ色    |
+| キー       | 値                                                                  | 既定値      |
+| ---------- | ------------------------------------------------------------------- | ----------- |
+| `name`     | 文字列（表示名）                                                    | ID そのもの |
+| `gender`   | `male` / `female` / `other` / `unknown`                             | `unknown`   |
+| `birth`    | 日付                                                                | なし        |
+| `death`    | 日付                                                                | なし        |
+| `note`     | 文字列（名前の下に小さく表示）                                      | なし        |
+| `color`    | `#rrggbb`（枠・アクセント色の上書き）                               | テーマ色    |
+| `reading`  | 文字列（ふりがな。縦書きでは名前の右、横書きでは名前の下）          | なし        |
+| `badge`    | 文字列（箱の左上に小さく表示。例: `"①"`）                           | なし        |
+| `emphasis` | `true` / `false`（背景色で強調。天皇・当主など）                    | `false`     |
+| `shape`    | `box` / `square`（`square` は無名の小四角。名前はツールチップのみ） | `box`       |
 
 ### 3.2 `union` の属性
 
@@ -165,7 +177,12 @@ ID を付けない union は、同じ2人の組み合わせが一意な場合に
   ヒューリスティクス（重心法の反復）で目指す。交差の最小化は保証しない。
 - 接続されていない家系（連結成分）は横に並べる。
 - `direction` は世代の進む向き。`bottom-up` は上下反転、`left-right` /
-  `right-left` は世代軸と横軸の入れ替えで実現し、文字は常に水平に描く。
+  `right-left` は世代軸と横軸の入れ替えで実現する。
+- 人物の箱の大きさは `writing` と `shape` で変わる。縦書きは名前（と
+  ふりがな）の長さに合わせた細長い箱、`shape=square` は小四角になる。
+  世代の行の高さは、その行で最も高い箱に合わせる。
+- 兄弟姉妹のバス（横線）は、別の union のバスと重なって「全員同じ親」に
+  読めないよう、世代間の隙間の中で高さをずらす。
 
 ## 7. 描画の約束
 
@@ -173,19 +190,41 @@ ID を付けない union は、同じ2人の組み合わせが一意な場合に
   一切参照しない。テキストは必ずエスケープする。
 - 人物は角丸矩形。`gender` でアクセント色が変わる（テーマ依存）。
   名前、次行に生没年（`1950–2020`、`~1950–` のように精度・頃を保つ）、
-  `note` があればさらに次行。
-- union はパートナー間の線で表す: `married`/`partner`/`widowed` は実線、
-  `divorced`/`separated` は破線、`unknown` は点線。
-- 親子線は union の中点から下ろし、兄弟姉妹の上を通る横線（バス）から
-  各子へ落とす直交線。`relation` で線種が変わる:
-  `biological` 実線、`adopted` 破線、`step`/`unknown` 点線、`foster` 一点鎖線。
+  `note` があればさらに次行。`emphasis=true` は背景色で強調し、`badge` は
+  箱の左上に表示する。`shape=square` は名前を出さない小四角で描き
+  （日本の系図で無名の配偶者を表す慣習）、名前はツールチップに残す。
+- `writing vertical` では名前を縦書きにし、`reading`（ふりがな）を名前の
+  右に小さく添える。`note` は名前の下に続けて縦書きする。
+- 線の表記は `notation` で切り替える。親子線は union の中点から下ろし、
+  兄弟姉妹の上を通る横線（バス）から各子へ落とす直交線で、子線が
+  婚姻線と交差する箇所は小さな半円で跳び越して、接続と誤読させない。
+
+  | 関係                        | `standard` | `japanese`（二重線式） | `japanese-dotted`（点線式） |
+  | --------------------------- | ---------- | ---------------------- | --------------------------- |
+  | 婚姻（`married`/`widowed`） | 実線       | **二重線**             | 点線                        |
+  | パートナー（`partner`）     | 実線       | 実線                   | 点線                        |
+  | 離婚（`divorced`）          | 破線       | 二重線＋×印            | 点線＋×印                   |
+  | 別居（`separated`）         | 破線       | 二重の破線             | 点線                        |
+  | 実子（`biological`）        | 実線       | 実線                   | 実線                        |
+  | 養子（`adopted`）           | 破線       | **二重線**             | 点線                        |
+  | 継子（`step`）              | 点線       | 点線                   | 破線                        |
+  | 里子（`foster`）            | 一点鎖線   | 一点鎖線               | 一点鎖線                    |
+  | 不明（`unknown`）           | 点線       | 点線                   | 点線                        |
+
+  `japanese` は手書き家系図や皇室系図で広く使われる「婚姻は二重線（＝）、
+  養子は二重線（‖）、実子は一重線」の慣習、`japanese-dotted` は氏族系図で
+  よく見る「実線は実子、点線（縦）は養子、点線（横）は婚姻」の慣習に対応する。
+
+- `legend show` で図の下部に線種の凡例を描く。
 - SVG には `role="img"` と `<title>` / `<desc>` を付け、各人物グループに
   `data-person-id` を付ける（利用側のハイライト等に使える）。
 
 ## 8. バージョン管理と互換性
 
 - 仕様の破壊的変更・構文追加はバージョン番号を上げる。バージョン1の文書は
-  将来の実装でも読めなければならない。
+  将来の実装でも読めなければならない。ただしライブラリが 1.0 に達するまでは
+  仕様バージョン1は草案として扱い、ディレクティブ・属性の追加を許す
+  （既存文書の意味は変えない）。
 - ライブラリの API バージョン（semver）と仕様バージョンは別物である。
 
 ## 9. 例
@@ -207,4 +246,23 @@ union ichiro + yuki status=married since=2003
 
 child ichiro of taro + hanako order=1
 child sora of ichiro + yuki
+```
+
+日本式表記（縦書き・二重線・無名の配偶者は小四角）の例:
+
+```kakeizu
+kakeizu 1
+title "聖徳太子の系図"
+notation japanese
+writing vertical
+theme monochrome
+
+person kinmei    name="欽明" reading="きんめい" gender=male emphasis=true badge="①"
+person oane      name="蘇我小姉君" gender=female shape=square
+person sushun    name="崇峻" reading="すしゅん" gender=male emphasis=true badge="④"
+person hashihito name="穴穂部間人皇女" gender=female shape=square
+
+union oane + kinmei
+child sushun of oane + kinmei
+child hashihito of oane + kinmei
 ```
