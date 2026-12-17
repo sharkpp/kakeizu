@@ -685,14 +685,14 @@ describe("auxiliary link entry offset", () => {
 notation japanese
 person adopter name="養親"
 person father name="実父"
-person child name="子"
-child child of adopter relation=adopted primary=true
-child child of father
+person kid name="子"
+child kid of adopter relation=adopted primary=true
+child kid of father
 `;
     const { layout } = renderKakeizu(src);
-    const node = layout!.nodes.find((n) => n.person.id === "child")!;
-    const primary = layout!.edges.find((e) => e.childId === "child" && !e.auxiliary)!;
-    const aux = layout!.edges.find((e) => e.childId === "child" && e.auxiliary)!;
+    const node = layout!.nodes.find((n) => n.person.id === "kid")!;
+    const primary = layout!.edges.find((e) => e.childId === "kid" && !e.auxiliary)!;
+    const aux = layout!.edges.find((e) => e.childId === "kid" && e.auxiliary)!;
     const entryX = (e: typeof primary) => e.points[e.points.length - 1].x;
     expect(entryX(primary)).toBeCloseTo(node.cx);
     expect(Math.abs(entryX(aux) - node.cx)).toBeGreaterThanOrEqual(12);
