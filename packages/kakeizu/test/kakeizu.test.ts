@@ -448,8 +448,8 @@ child d of a + b
     expect(svg).toContain(" Q ");
   });
 
-  it("drops a single child from the centre with a smooth curve when offset", () => {
-    const { svg, layout } = renderKakeizu(`kakeizu 1
+  it("drops a single child vertically from the centre", () => {
+    const { layout } = renderKakeizu(`kakeizu 1
 person parent gender=male
 person kid
 person other
@@ -457,12 +457,37 @@ union parent + other
 child kid of parent
 `);
     const edge = layout!.edges.find((e) => e.childId === "kid")!;
-    if (edge.curve) {
-      expect(svg).toContain(" C ");
-      expect(edge.points.length).toBe(2);
-    } else {
-      // Perfectly centred: a straight vertical drop.
-      expect(edge.points[0].x).toBeCloseTo(edge.points[edge.points.length - 1].x);
+    // Orthogonal routing only: every segment is vertical or horizontal,
+    // and the drop into the child is vertical.
+    for (let i = 1; i < edge.points.length; i++) {
+      const a = edge.points[i - 1];
+      const b = edge.points[i];
+      expect(a.x === b.x || a.y === b.y).toBe(true);
     }
+    const last = edge.points[edge.points.length - 1];
+    const beforeLast = edge.points[edge.points.length - 2];
+    expect(beforeLast.x).toBeCloseTo(last.x);
+  });
+
+  it("places marriage partners side by side", () => {
+    const { layout } = renderKakeizu(`kakeizu 1
+person a gender=male
+person b gender=female
+person c gender=male
+person d gender=female
+person e gender=male
+union a + b
+union c + d
+child e of a + b
+`);
+    const node = (id: string) => layout!.nodes.find((n) => n.person.id === id)!;
+    // a and b are neighbours in their generation: nobody between them.
+    const gen0 = layout!.nodes
+      .filter((n) => n.generation === 0)
+      .sort((x, y) => x.cx - y.cx)
+      .map((n) => n.person.id);
+    expect(Math.abs(gen0.indexOf("a") - gen0.indexOf("b"))).toBe(1);
+    expect(Math.abs(gen0.indexOf("c") - gen0.indexOf("d"))).toBe(1);
+    expect(node("a").cy).toBeCloseTo(node("b").cy);
   });
 });

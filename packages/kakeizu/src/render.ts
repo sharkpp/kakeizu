@@ -199,23 +199,6 @@ function polylinePath(
 ): string {
   const points = edge.points;
   if (points.length < 2) return "";
-  if (edge.curve && points.length === 2) {
-    const [a, b] = points;
-    if (mainVertical) {
-      const dy = (b.y - a.y) * 0.55;
-      return (
-        `M ${num(a.x + offset)} ${num(a.y)} ` +
-        `C ${num(a.x + offset)} ${num(a.y + dy)}, ${num(b.x + offset)} ${num(b.y - dy)}, ` +
-        `${num(b.x + offset)} ${num(b.y)}`
-      );
-    }
-    const dx = (b.x - a.x) * 0.55;
-    return (
-      `M ${num(a.x)} ${num(a.y + offset)} ` +
-      `C ${num(a.x + dx)} ${num(a.y + offset)}, ${num(b.x - dx)} ${num(b.y + offset)}, ` +
-      `${num(b.x)} ${num(b.y + offset)}`
-    );
-  }
   // Offset points: miter joins for orthogonal corners.
   const normals: Point[] = [];
   for (let i = 1; i < points.length; i++) {

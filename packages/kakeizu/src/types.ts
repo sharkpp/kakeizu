@@ -133,8 +133,6 @@ export interface LayoutEdge {
   style: UnionStatus | ChildRelation;
   /** Auxiliary (non-primary) parent link. */
   auxiliary?: boolean;
-  /** Draw as a smooth curve between the two points (single child). */
-  curve?: boolean;
   points: { x: number; y: number }[];
 }
 

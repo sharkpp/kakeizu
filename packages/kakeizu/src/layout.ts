@@ -106,6 +106,21 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   // the author's explicit intent, so they do not warn. ---
   const pinned = new Set(ast.persons.filter((p) => p.generation !== undefined).map((p) => p.id));
   const generation = new Map<string, number>(ast.persons.map((p) => [p.id, p.generation ?? 0]));
+  // Marriage side by side: a pinned person's partner joins their
+  // generation, unless the partner's own parents in the diagram place
+  // them elsewhere (e.g. wives who are another man's daughters).
+  for (const union of ast.unions) {
+    if (union.partners.length !== 2) continue;
+    const [a, b] = union.partners;
+    for (const [pinnedId, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      if (pinned.has(pinnedId) && !pinned.has(other) && !parentsOf.has(other)) {
+        generation.set(other, generation.get(pinnedId)!);
+      }
+    }
+  }
   const maxIterations = ast.persons.length * 4 + 8;
   for (let iter = 0; iter < maxIterations; iter++) {
     let changed = false;
@@ -345,6 +360,25 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           );
         }
         blocks.sort((x, y) => key.get(x)! - key.get(y)!);
+        // Marriage side by side: partners in this generation should be
+        // neighbours, with nobody unrelated between them.
+        for (let pass = 0; pass < 3; pass++) {
+          for (const union of ast.unions) {
+            if (union.partners.length !== 2) continue;
+            const [a, b] = union.partners;
+            if (!inComponent.has(a) || !inComponent.has(b)) continue;
+            if (generation.get(a) !== gen || generation.get(b) !== gen) continue;
+            const blockA = blockOf.get(a)!;
+            const blockB = blockOf.get(b)!;
+            if (blockA === blockB) continue;
+            const indexA = blocks.indexOf(blockA);
+            const indexB = blocks.indexOf(blockB);
+            if (Math.abs(indexA - indexB) <= 1) continue;
+            blocks.splice(indexB, 1);
+            const target = blocks.indexOf(blockA) + (indexB > indexA ? 1 : 0);
+            blocks.splice(target, 0, blockB);
+          }
+        }
         placeSequentially(blocks);
       }
     }
@@ -387,10 +421,25 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         const gap = cross.get(b)! - cross.get(a)!;
         const ideal = crossExtentOf(a) / 2 + PARTNER_GAP + crossExtentOf(b) / 2;
         if (Math.abs(gap) > ideal) {
-          const pull = ((Math.abs(gap) - ideal) / 2) * 0.3 * Math.sign(gap);
+          const pull = ((Math.abs(gap) - ideal) / 2) * 0.55 * Math.sign(gap);
           shiftBlock(blockA, pull);
           shiftBlock(blockB, -pull);
         }
+      }
+      // A single child aligns under the union centre, so the drop is
+      // one straight vertical line.
+      for (const [unionIndex, children] of childrenOfUnion) {
+        if (children.length !== 1) continue;
+        const union = ast.unions[unionIndex];
+        if (!union.partners.some((p) => inComponent.has(p))) continue;
+        const child = children[0];
+        const delta = unionCentre(unionIndex) - cross.get(child)!;
+        if (Math.abs(delta) < 1) continue;
+        shiftBlock(blockOf.get(child)!, delta * 1.0);
+        const partnerBlocks = new Set(
+          union.partners.filter((p) => inComponent.has(p)).map((p) => blockOf.get(p)!),
+        );
+        for (const block of partnerBlocks) shiftBlock(block, -delta * 0.5);
       }
       for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
     }
@@ -569,27 +618,6 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       busMainByUnion.get(link.unionIndex) ??
       genTop.get(generation.get(link.child)!)! - generationGap / 2;
     const childTop = childMain - mainExtentOf(link.child) / 2;
-    // A single child close to the centre gets a smooth direct drop
-    // instead of a bus with a small jog that bends and comes back.
-    const siblings = childrenOfUnion.get(link.unionIndex) ?? [];
-    if (
-      !auxiliary &&
-      siblings.length === 1 &&
-      Math.abs(childCross - j.crossPos) > 2 &&
-      Math.abs(childCross - j.crossPos) <= 120 &&
-      childTop - j.mainPos >= 48 &&
-      childTop - j.mainPos <= 220
-    ) {
-      return {
-        kind: "child",
-        unionIndex: link.unionIndex,
-        childId: link.child,
-        style: link.relation,
-        auxiliary,
-        curve: true,
-        points: [toXY(j.crossPos, j.mainPos), toXY(childCross, childTop)],
-      };
-    }
     const points = [
       toXY(trunkCross, j.mainPos),
       toXY(trunkCross, busMain),
