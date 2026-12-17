@@ -1,0 +1,585 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  Button,
+  ListBox,
+  ListBoxItem,
+  Popover,
+  Select,
+  SelectValue,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "react-aria-components";
+import {
+  IconAlertTriangle,
+  IconArrowsMaximize,
+  IconCheck,
+  IconChevronDown,
+  IconCode,
+  IconCopy,
+  IconEye,
+  IconFileTypePng,
+  IconFileTypeSvg,
+  IconInfoCircle,
+  IconMoon,
+  IconShare,
+  IconSitemap,
+  IconSun,
+  IconZoomIn,
+  IconZoomOut,
+} from "@tabler/icons-react";
+import { renderKakeizu } from "kakeizu";
+import { SAMPLES } from "./samples";
+import {
+  decodeSource,
+  encodedSourceFromLocation,
+  fetchShareStatus,
+  requestShare,
+  shareUrl,
+} from "./share";
+
+const STORAGE_KEY = "kakeizu-playground:source";
+const THEME_KEY = "kakeizu-playground:ui-theme";
+
+type UiTheme = "auto" | "light" | "dark";
+type MobilePanel = "edit" | "preview";
+
+function MySelect(props: {
+  label: string;
+  value: string;
+  options: { id: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select
+      className="field"
+      selectedKey={props.value || null}
+      onSelectionChange={(key) => props.onChange(String(key))}
+      aria-label={props.label}
+    >
+      <span className="field-label">{props.label}</span>
+      <Button className="select-button">
+        <SelectValue />
+        <IconChevronDown size={16} aria-hidden />
+      </Button>
+      <Popover className="select-popover">
+        <ListBox className="select-listbox">
+          {props.options.map((o) => (
+            <ListBoxItem key={o.id} id={o.id} className="select-item">
+              {o.label}
+            </ListBoxItem>
+          ))}
+        </ListBox>
+      </Popover>
+    </Select>
+  );
+}
+
+/** Replace or insert a `direction` / `theme` directive in the source. */
+function setDirective(source: string, key: string, value: string): string {
+  const lines = source.split("\n");
+  const index = lines.findIndex((line) => new RegExp(`^\\s*${key}\\s+\\S+\\s*(#.*)?$`).test(line));
+  if (index >= 0) {
+    lines[index] = `${key} ${value}`;
+    return lines.join("\n");
+  }
+  const header = lines.findIndex((line) => /^\s*kakeizu\s+1\b/.test(line));
+  lines.splice(header >= 0 ? header + 1 : 0, 0, `${key} ${value}`);
+  return lines.join("\n");
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+interface TurnstileApi {
+  render: (
+    element: HTMLElement,
+    options: {
+      sitekey: string;
+      size: "invisible";
+      callback: (token: string) => void;
+      "error-callback": () => void;
+    },
+  ) => string;
+  execute: (widgetId: string) => void;
+  reset: (widgetId: string) => void;
+}
+
+/** Obtain a Turnstile token when a site key is configured. */
+async function turnstileToken(): Promise<string | undefined> {
+  const sitekey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
+  if (!sitekey) return undefined;
+  const loadScript = () =>
+    new Promise<void>((resolve, reject) => {
+      if ((window as { turnstile?: TurnstileApi }).turnstile) {
+        resolve();
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("人間確認の読み込みに失敗しました"));
+      document.head.appendChild(script);
+    });
+  await loadScript();
+  const api = (window as { turnstile?: TurnstileApi }).turnstile;
+  if (!api) return undefined;
+  return new Promise<string>((resolve, reject) => {
+    const holder = document.createElement("div");
+    holder.style.display = "none";
+    document.body.appendChild(holder);
+    const widgetId = api.render(holder, {
+      sitekey,
+      size: "invisible",
+      callback: (token) => {
+        holder.remove();
+        resolve(token);
+      },
+      "error-callback": () => {
+        holder.remove();
+        reject(new Error("人間確認に失敗しました"));
+      },
+    });
+    api.execute(widgetId);
+    setTimeout(() => reject(new Error("人間確認がタイムアウトしました")), 30000);
+  });
+}
+
+export default function App() {
+  const [source, setSource] = useState<string>(
+    () => localStorage.getItem(STORAGE_KEY) ?? SAMPLES[0].source,
+  );
+  const [sampleId, setSampleId] = useState(SAMPLES[0].id);
+  const [mobilePanel, setMobilePanel] = useState<MobilePanel>("edit");
+  const [uiTheme, setUiTheme] = useState<UiTheme>(
+    () => (localStorage.getItem(THEME_KEY) as UiTheme) ?? "auto",
+  );
+  const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+
+  // A shared link wins over the autosave.
+  useEffect(() => {
+    const encoded = encodedSourceFromLocation();
+    if (!encoded) return;
+    let cancelled = false;
+    void decodeSource(encoded).then((decoded) => {
+      if (!cancelled && decoded) {
+        setSource(decoded);
+        setMobilePanel("preview");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, source);
+  }, [source]);
+
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, uiTheme);
+    if (uiTheme === "auto") {
+      delete document.documentElement.dataset.theme;
+    } else {
+      document.documentElement.dataset.theme = uiTheme;
+    }
+  }, [uiTheme]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), notice.includes("…") ? 6500 : 3200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const result = useMemo(() => renderKakeizu(source), [source]);
+  const errors = result.diagnostics.filter((d) => d.severity === "error");
+  const warnings = result.diagnostics.filter((d) => d.severity === "warning");
+  const lineCount = source.split("\n").length;
+
+  const fitView = useCallback(() => {
+    const box = previewRef.current;
+    if (!box || result.width === 0) return;
+    const scale = Math.min(
+      (box.clientWidth - 24) / result.width,
+      (box.clientHeight - 24) / result.height,
+      1.5,
+    );
+    setView({
+      scale,
+      x: (box.clientWidth - result.width * scale) / 2,
+      y: (box.clientHeight - result.height * scale) / 2,
+    });
+  }, [result.width, result.height]);
+
+  useEffect(() => {
+    fitView();
+  }, [fitView, mobilePanel]);
+
+  useEffect(() => {
+    const onResize = () => fitView();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [fitView]);
+
+  const zoomBy = (factor: number) => {
+    const box = previewRef.current;
+    if (!box) return;
+    setView((v) => {
+      const scale = Math.min(4, Math.max(0.05, v.scale * factor));
+      const cx = box.clientWidth / 2;
+      const cy = box.clientHeight / 2;
+      return {
+        scale,
+        x: cx - ((cx - v.x) / v.scale) * scale,
+        y: cy - ((cy - v.y) / v.scale) * scale,
+      };
+    });
+  };
+
+  const onPreviewPointerDown = (event: ReactPointerEvent) => {
+    (event.target as Element).setPointerCapture(event.pointerId);
+    dragRef.current = {
+      px: event.clientX,
+      py: event.clientY,
+      x: view.x,
+      y: view.y,
+    };
+  };
+  const onPreviewPointerMove = (event: ReactPointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    setView((v) => ({
+      ...v,
+      x: drag.x + (event.clientX - drag.px),
+      y: drag.y + (event.clientY - drag.py),
+    }));
+  };
+
+  const jumpToLine = (line: number, column: number) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    setMobilePanel("edit");
+    const lines = source.split("\n");
+    let offset = 0;
+    for (let i = 0; i < line - 1 && i < lines.length; i++) {
+      offset += lines[i].length + 1;
+    }
+    offset += Math.max(0, column - 1);
+    editor.focus();
+    editor.setSelectionRange(offset, offset);
+    const lineHeight = 20;
+    editor.scrollTop = Math.max(0, (line - 4) * lineHeight);
+  };
+
+  const copyText = async (text: string, doneMessage: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(doneMessage);
+    } catch {
+      setNotice(text);
+    }
+  };
+
+  const copyShareLink = async () => {
+    const apiUrl = import.meta.env.VITE_SHARE_API_URL;
+    if (!apiUrl) {
+      // Fragment link: instant, no server, but no per-share OG thumbnail.
+      const url = await shareUrl(source);
+      history.replaceState(null, "", url);
+      await copyText(url, "共有リンクをコピーしました（ソースはURLの中に含まれます）");
+      return;
+    }
+    // Share service: a public page + OG thumbnail generated in CI.
+    const confirmed = window.confirm(
+      "共有ページとサムネイル画像が公開されます。家系図の内容（名前・生没年など）も公開されるので、個人情報を含む場合は注意してください。続けますか？",
+    );
+    if (!confirmed) return;
+    try {
+      setNotice("サムネイル付き共有リンクを生成しています…");
+      const token = await turnstileToken();
+      let status = await requestShare(apiUrl, source, token);
+      for (let attempt = 0; status.status !== "ready" && attempt < 36; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        status = await fetchShareStatus(apiUrl, status.id);
+        if (status.status !== "ready") {
+          setNotice(`サムネイルを生成中です…（${(attempt + 1) * 5}秒経過、通常1〜3分）`);
+        }
+      }
+      if (status.status === "ready") {
+        await copyText(status.url, "サムネイル付き共有リンクをコピーしました");
+      } else {
+        setNotice(`生成に時間がかかっています。少し待ってから開いてください: ${status.url}`);
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "共有に失敗しました");
+    }
+  };
+
+  const downloadSvg = () => {
+    if (!result.svg) return;
+    downloadBlob(new Blob([result.svg], { type: "image/svg+xml" }), "kakeizu.svg");
+  };
+
+  const downloadPng = async () => {
+    if (!result.svg) return;
+    const scale = 2;
+    const image = new Image();
+    const svgUrl = URL.createObjectURL(new Blob([result.svg], { type: "image/svg+xml" }));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("SVGの読み込みに失敗"));
+        image.src = svgUrl;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(result.width * scale);
+      canvas.height = Math.ceil(result.height * scale);
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.scale(scale, scale);
+      context.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (blob) downloadBlob(blob, "kakeizu.png");
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+  };
+
+  const direction = result.ast?.direction ?? "top-down";
+  const theme = result.ast?.theme ?? "default";
+
+  return (
+    <div className="app">
+      <header className="toolbar">
+        <div className="brand">
+          <IconSitemap size={24} aria-hidden />
+          <div>
+            <h1>Kakeizu Playground</h1>
+            <p>テキストで家系図を書く</p>
+          </div>
+        </div>
+        <div className="toolbar-controls">
+          <MySelect
+            label="サンプル"
+            value={sampleId}
+            options={SAMPLES.map((s) => ({ id: s.id, label: s.label }))}
+            onChange={(id) => {
+              setSampleId(id);
+              const sample = SAMPLES.find((s) => s.id === id);
+              if (sample) setSource(sample.source);
+            }}
+          />
+          <MySelect
+            label="向き"
+            value={direction}
+            options={[
+              { id: "top-down", label: "上から下" },
+              { id: "bottom-up", label: "下から上" },
+              { id: "left-right", label: "左から右" },
+              { id: "right-left", label: "右から左" },
+            ]}
+            onChange={(value) => setSource((s) => setDirective(s, "direction", value))}
+          />
+          <MySelect
+            label="テーマ"
+            value={theme}
+            options={[
+              { id: "default", label: "標準" },
+              { id: "monochrome", label: "モノクロ" },
+              { id: "warm", label: "暖色" },
+              { id: "cool", label: "寒色" },
+            ]}
+            onChange={(value) => setSource((s) => setDirective(s, "theme", value))}
+          />
+          <Button
+            className="btn icon-btn"
+            aria-label="表示テーマ切り替え"
+            onPress={() =>
+              setUiTheme((t) => (t === "auto" ? "dark" : t === "dark" ? "light" : "auto"))
+            }
+          >
+            {uiTheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+          </Button>
+        </div>
+        <div className="toolbar-actions">
+          <Button className="btn primary" onPress={() => void copyShareLink()}>
+            <IconShare size={17} aria-hidden /> 共有リンク
+          </Button>
+          <Button className="btn" isDisabled={!result.svg} onPress={downloadSvg}>
+            <IconFileTypeSvg size={17} aria-hidden /> SVG
+          </Button>
+          <Button className="btn" isDisabled={!result.svg} onPress={() => void downloadPng()}>
+            <IconFileTypePng size={17} aria-hidden /> PNG
+          </Button>
+          <Button
+            className="btn"
+            onPress={() => {
+              void navigator.clipboard.writeText(source);
+              setNotice("ソースをコピーしました");
+            }}
+          >
+            <IconCopy size={17} aria-hidden /> ソース
+          </Button>
+        </div>
+      </header>
+
+      <ToggleButtonGroup
+        className="mobile-switch"
+        aria-label="編集とプレビューの切り替え"
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[mobilePanel]}
+        onSelectionChange={(keys) => {
+          const key = [...keys][0];
+          if (key) setMobilePanel(String(key) as MobilePanel);
+        }}
+      >
+        <ToggleButton id="edit" className="mobile-switch-btn">
+          <IconCode size={16} aria-hidden /> 編集
+        </ToggleButton>
+        <ToggleButton id="preview" className="mobile-switch-btn">
+          <IconEye size={16} aria-hidden /> プレビュー
+          {errors.length > 0 && <span className="badge">{errors.length}</span>}
+        </ToggleButton>
+      </ToggleButtonGroup>
+
+      <main className="workspace">
+        <section
+          className={`panel editor-panel ${mobilePanel === "edit" ? "" : "mobile-hidden"}`}
+          aria-label="ソースエディタ"
+        >
+          <div className="editor-wrap">
+            <div className="gutter" ref={gutterRef} aria-hidden>
+              {Array.from({ length: lineCount }, (_, i) => (
+                <div key={i} className={errors.some((d) => d.line === i + 1) ? "gutter-error" : ""}>
+                  {i + 1}
+                </div>
+              ))}
+            </div>
+            <textarea
+              ref={editorRef}
+              className="editor"
+              value={source}
+              spellCheck={false}
+              aria-label="家系図のソース"
+              onChange={(event) => setSource(event.target.value)}
+              onScroll={(event) => {
+                if (gutterRef.current) {
+                  gutterRef.current.scrollTop = event.currentTarget.scrollTop;
+                }
+              }}
+            />
+          </div>
+          <div className="diagnostics" aria-live="polite">
+            {result.diagnostics.length === 0 ? (
+              <p className="diag-ok">
+                <IconCheck size={15} aria-hidden />
+                {result.ast
+                  ? `${result.ast.persons.length}人・${result.ast.unions.filter((u) => !u.implicit).length}組の関係`
+                  : "問題ありません"}
+              </p>
+            ) : (
+              <ul>
+                {result.diagnostics.map((d, i) => (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      className={`diag diag-${d.severity}`}
+                      onClick={() => jumpToLine(d.line, d.column)}
+                    >
+                      {d.severity === "error" ? (
+                        <IconAlertTriangle size={15} aria-hidden />
+                      ) : (
+                        <IconInfoCircle size={15} aria-hidden />
+                      )}
+                      <span className="diag-pos">
+                        {d.line}行{d.column}列
+                      </span>
+                      <span className="diag-code">{d.code}</span>
+                      {d.message}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {warnings.length > 0 && errors.length === 0 && (
+              <p className="diag-note">警告があっても描画はできます</p>
+            )}
+          </div>
+        </section>
+
+        <section
+          className={`panel preview-panel ${mobilePanel === "preview" ? "" : "mobile-hidden"}`}
+          aria-label="プレビュー"
+        >
+          <div
+            className="preview"
+            ref={previewRef}
+            onPointerDown={onPreviewPointerDown}
+            onPointerMove={onPreviewPointerMove}
+            onPointerUp={() => {
+              dragRef.current = null;
+            }}
+            onWheel={(event) => zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1)}
+          >
+            {result.svg ? (
+              <div
+                className="preview-canvas"
+                style={{
+                  width: result.width,
+                  height: result.height,
+                  transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+                }}
+                dangerouslySetInnerHTML={{ __html: result.svg }}
+              />
+            ) : (
+              <p className="preview-empty">エラーを直すとここに家系図が表示されます</p>
+            )}
+          </div>
+          <div className="preview-tools">
+            <Button className="btn icon-btn" aria-label="縮小" onPress={() => zoomBy(1 / 1.25)}>
+              <IconZoomOut size={18} />
+            </Button>
+            <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
+            <Button className="btn icon-btn" aria-label="拡大" onPress={() => zoomBy(1.25)}>
+              <IconZoomIn size={18} />
+            </Button>
+            <Button className="btn icon-btn" aria-label="全体を表示" onPress={fitView}>
+              <IconArrowsMaximize size={18} />
+            </Button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="footer">
+        <span>
+          記述言語の仕様はライブラリの <code>SPEC.md</code> を参照。
+          共有リンクはソースをURLに埋め込むので、個人情報を含む家系図の共有には注意してください。
+        </span>
+      </footer>
+
+      {notice && (
+        <div className="notice" role="status">
+          <IconCheck size={16} aria-hidden /> {notice}
+        </div>
+      )}
+    </div>
+  );
+}

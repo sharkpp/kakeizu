@@ -1,0 +1,20 @@
+{
+  "name": "@kakeizu/playground",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kakeizu Playground — 家系図記述言語のプレイグランド",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b && vp build",
+    "dev": "vp dev",
+    "preview": "vp preview"
+  },
+  "dependencies": {
+    "@tabler/icons-react": "^3.59.0",
+    "kakeizu": "*",
+    "react": "^19.3.1",
+    "react-aria-components": "^1.23.0",
+    "react-dom": "^19.3.1"
+  }
+}
