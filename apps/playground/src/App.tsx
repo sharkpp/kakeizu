@@ -24,6 +24,7 @@ import {
   IconCode,
   IconCopy,
   IconEye,
+  IconFileImport,
   IconFileTypePng,
   IconFileTypeSvg,
   IconInfoCircle,
@@ -34,7 +35,7 @@ import {
   IconZoomIn,
   IconZoomOut,
 } from "@tabler/icons-react";
-import { renderKakeizu } from "kakeizu";
+import { importGedcom, renderKakeizu, type GedcomImportReport } from "kakeizu";
 import { SAMPLES } from "./samples";
 import {
   decodeSource,
@@ -167,6 +168,23 @@ export default function App() {
     () => (localStorage.getItem(THEME_KEY) as UiTheme) ?? "auto",
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const [gedcomReport, setGedcomReport] = useState<GedcomImportReport | null>(null);
+  const gedcomInputRef = useRef<HTMLInputElement>(null);
+
+  const importGedcomFile = async (file: File) => {
+    const text = await file.text();
+    const { source: imported, report } = importGedcom(text);
+    if (report.persons === 0) {
+      setNotice("GEDCOMとして読み取れる人物が見つかりませんでした");
+      return;
+    }
+    setSource(imported);
+    setGedcomReport(report);
+    setMobilePanel("preview");
+    setNotice(
+      `GEDCOMを取り込みました（${report.persons}人・${report.unions}組・子${report.children}件）`,
+    );
+  };
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
@@ -449,6 +467,21 @@ export default function App() {
           <Button className="btn" isDisabled={!result.svg} onPress={() => void downloadPng()}>
             <IconFileTypePng size={17} aria-hidden /> PNG
           </Button>
+          <Button className="btn" onPress={() => gedcomInputRef.current?.click()}>
+            <IconFileImport size={17} aria-hidden /> GEDCOM
+          </Button>
+          <input
+            ref={gedcomInputRef}
+            type="file"
+            accept=".ged,.gedcom,text/plain"
+            hidden
+            aria-label="GEDCOMファイルを選ぶ"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importGedcomFile(file);
+            }}
+          />
           <Button
             className="btn"
             onPress={() => {
@@ -542,6 +575,40 @@ export default function App() {
             )}
             {warnings.length > 0 && errors.length === 0 && (
               <p className="diag-note">警告があっても描画はできます</p>
+            )}
+            {gedcomReport && (
+              <div className="gedcom-report">
+                <p className="gedcom-report-head">
+                  GEDCOM{gedcomReport.version ? ` ${gedcomReport.version}` : ""} 変換レポート
+                  <button
+                    type="button"
+                    className="gedcom-report-close"
+                    aria-label="変換レポートを閉じる"
+                    onClick={() => setGedcomReport(null)}
+                  >
+                    ×
+                  </button>
+                </p>
+                {gedcomReport.warnings.map((w, i) => (
+                  <p key={i} className="gedcom-report-warn">
+                    {w}
+                  </p>
+                ))}
+                {gedcomReport.dropped.length > 0 ? (
+                  <>
+                    <p>図の記法に表せず取り込まなかった情報:</p>
+                    <ul>
+                      {gedcomReport.dropped.map((d) => (
+                        <li key={d.label}>
+                          {d.label} × {d.count}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p>取りこぼしはありませんでした</p>
+                )}
+              </div>
             )}
           </div>
         </section>

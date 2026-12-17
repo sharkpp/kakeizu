@@ -25,3 +25,5 @@ export type {
   UnionStatus,
   Writing,
 } from "./types.js";
+export { importGedcom } from "./gedcom.js";
+export type { GedcomDropped, GedcomImportReport, GedcomImportResult } from "./gedcom.js";

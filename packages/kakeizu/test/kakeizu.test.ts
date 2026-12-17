@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { layoutKakeizu, parseKakeizu, renderKakeizu } from "../src/index.js";
+import { importGedcom, layoutKakeizu, parseKakeizu, renderKakeizu } from "../src/index.js";
 
 const SAMPLE = `kakeizu 1
 title "山田家"
@@ -530,5 +530,121 @@ child e of a + b
     expect(Math.abs(gen0.indexOf("a") - gen0.indexOf("b"))).toBe(1);
     expect(Math.abs(gen0.indexOf("c") - gen0.indexOf("d"))).toBe(1);
     expect(node("a").cy).toBeCloseTo(node("b").cy);
+  });
+});
+
+describe("GEDCOM import", () => {
+  const GED551 = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME 山田 /太郎/
+1 SEX M
+1 BIRT
+2 DATE 1 APR 1950
+2 PLAC 東京都
+1 DEAT
+2 DATE ABT 2020
+1 OCCU 会社員
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME 山田 /花子/
+2 FONE やまだ はなこ
+1 SEX F
+1 BIRT
+2 DATE 1952
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME 山田 /一郎/
+1 SEX M
+1 FAMC @F1@
+0 @I4@ INDI
+1 NAME 佐藤 /美咲/
+1 SEX F
+1 FAMC @F1@
+2 PEDI adopted
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I3@
+1 CHIL @I4@
+1 MARR
+2 DATE 1975
+0 @S1@ SOUR
+1 TITL 戸籍謄本
+0 TRLR
+`;
+
+  it("converts a 5.5.1 file to renderable kakeizu source", () => {
+    const { source, report } = importGedcom(GED551);
+    expect(report.version).toBe("5.5.1");
+    expect(report.persons).toBe(4);
+    expect(report.unions).toBe(1);
+    expect(report.children).toBe(2);
+    expect(source).toContain('person I1 name="山田 太郎" gender=male birth=1950-04-01 death=~2020');
+    expect(source).toContain('reading="やまだ はなこ"');
+    expect(source).toContain("union F1: I1 + I2 status=married since=1975");
+    expect(source).toContain("child I4 of F1 relation=adopted order=2");
+    const rendered = renderKakeizu(source);
+    expect(rendered.diagnostics).toEqual([]);
+    expect(rendered.svg).toBeTruthy();
+  });
+
+  it("reports dropped information instead of dropping it silently", () => {
+    const { report } = importGedcom(GED551);
+    const labels = report.dropped.map((d) => d.label);
+    expect(labels).toContain("出典レコード（SOUR）");
+    expect(labels).toContain("出生の場所");
+    expect(labels).toContain("その他のイベント・属性（OCCU）");
+  });
+
+  it("handles 7.0 TRAN reading, de facto unions and divorce", () => {
+    const ged = `0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME 佐藤 /健/
+2 TRAN さとう けん
+3 LANG ja-Hrkt
+1 SEX M
+0 @I2@ INDI
+1 NAME 鈴木 /葵/
+1 SEX F
+0 @I3@ INDI
+1 NAME 佐藤 /凛/
+1 SEX F
+1 FAMC @F1@
+2 PEDI BIRTH
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I3@
+0 TRLR
+`;
+    const { source, report } = importGedcom(ged);
+    expect(report.version).toBe("7.0");
+    expect(source).toContain('reading="さとう けん"');
+    expect(source).toContain("status=partner");
+    expect(report.warnings.length).toBeGreaterThan(0);
+    expect(renderKakeizu(source).diagnostics).toEqual([]);
+  });
+
+  it("approximates ranges and drops non-Gregorian dates with a report", () => {
+    const ged = `0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME A
+1 BIRT
+2 DATE BET 1900 AND 1905
+1 DEAT
+2 DATE JULIAN 1 JAN 1950
+0 TRLR
+`;
+    const { source, report } = importGedcom(ged);
+    expect(source).toContain("birth=~1900");
+    expect(source).not.toContain("death=");
+    expect(report.dropped.map((d) => d.label).join()).toContain("表せない形式");
   });
 });

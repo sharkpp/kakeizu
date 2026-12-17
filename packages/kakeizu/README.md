@@ -35,6 +35,10 @@ const { svg, width, height, diagnostics } = renderKakeizu(source, {
 - `parseKakeizu(source)` → `{ ast, diagnostics }`
 - `layoutKakeizu(ast, options?)` → node/edge geometry
 - `renderKakeizu(source | ast, options?)` → `{ svg, width, height, ast, layout, diagnostics }`
+- `importGedcom(text)` → `{ source, report }` — GEDCOM 5.5.1 / 7.0 import
+  (diagram scope: persons, unions, children, dates). Information the
+  notation cannot represent is listed in `report.dropped`, not silently
+  lost. See `docs/gedcom.md` in the repository for the full analysis.
 
 When the source has errors, `svg` is `null` and `diagnostics` lists
 every problem with line, column and a stable error code.
