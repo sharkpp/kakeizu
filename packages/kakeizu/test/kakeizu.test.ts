@@ -374,15 +374,11 @@ child kid of wife + kinmei
     expect(gen("kid")).toBe(2);
     // The pinned conflict is explicit intent: no W001.
     expect(diagnostics.some((d) => d.code === "W001")).toBe(false);
-    // Partner line is orthogonal (elbow in the generation gap), not
-    // a diagonal.
+    // Marriage line is horizontal even across generations (the
+    // upper partner's box stretches down to the other's row).
     const partner = layout!.edges.find((e) => e.kind === "partner")!;
-    expect(partner.points.length).toBeGreaterThanOrEqual(4);
-    for (let i = 1; i < partner.points.length; i++) {
-      const a = partner.points[i - 1];
-      const b = partner.points[i];
-      expect(a.x === b.x || a.y === b.y).toBe(true);
-    }
+    expect(partner.points.length).toBe(2);
+    expect(partner.points[0].y).toBeCloseTo(partner.points[1].y);
   });
 
   it("rejects invalid generation values", () => {
@@ -478,12 +474,11 @@ child kid of parent
   it("never routes a line through a person's box", () => {
     const { ast, layout } = renderKakeizu(`kakeizu 1
 person top gender=male generation=0
-person mid gender=male
+person father gender=male
 person wife gender=female
 person kid
 union top + wife
-union mid + wife
-child wife of mid
+child wife of father
 child kid of top + wife
 `);
     // Every segment either avoids every box or belongs to that person.

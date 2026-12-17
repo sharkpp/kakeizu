@@ -122,11 +122,17 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     }
   }
   const maxIterations = ast.persons.length * 4 + 8;
+  // Conflicting constraints (a person who is both child and partner
+  // in a cycle) must not push generations to absurd values.
+  const generationCap = ast.persons.length + 1;
   for (let iter = 0; iter < maxIterations; iter++) {
     let changed = false;
     for (const union of ast.unions) {
       if (union.partners.length === 2) {
-        const g = Math.max(generation.get(union.partners[0])!, generation.get(union.partners[1])!);
+        const g = Math.min(
+          generationCap,
+          Math.max(generation.get(union.partners[0])!, generation.get(union.partners[1])!),
+        );
         for (const partner of union.partners) {
           if (!pinned.has(partner) && generation.get(partner)! < g) {
             generation.set(partner, g);
@@ -136,7 +142,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       }
     }
     for (const [child, parents] of parentsOf) {
-      const g = Math.max(...parents.map((p) => generation.get(p)!)) + 1;
+      const g = Math.min(generationCap, Math.max(...parents.map((p) => generation.get(p)!)) + 1);
       if (!pinned.has(child) && generation.get(child)! < g) {
         generation.set(child, g);
         changed = true;
@@ -511,7 +517,44 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           }
         }
       }
-      for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
+      // Marriage lines are horizontal: nobody stands between the
+      // partners in the lower partner's generation (the upper
+      // partner's box stretches down to that row). Shift whole blocks
+      // out of the interval instead of bending the line.
+      for (const union of ast.unions) {
+        if (union.partners.length !== 2) continue;
+        const [a, b] = union.partners;
+        if (!inComponent.has(a) || !inComponent.has(b)) continue;
+        if (generation.get(a) === generation.get(b)) continue;
+        const lower = generation.get(a)! > generation.get(b)! ? a : b;
+        const upper = lower === a ? b : a;
+        const intervalMin = Math.min(cross.get(a)!, cross.get(b)!);
+        const intervalMax = Math.max(cross.get(a)!, cross.get(b)!);
+        const upperHalf = crossExtentOf(upper) / 2;
+        for (const id of inComponent) {
+          if (id === a || id === b) continue;
+          if (generation.get(id) !== generation.get(lower)) continue;
+          const centre = cross.get(id)!;
+          const half = crossExtentOf(id) / 2;
+          const inInterval = centre + half > intervalMin + 2 && centre - half < intervalMax - 2;
+          const hitsUpperBox =
+            centre + half > cross.get(upper)! - upperHalf &&
+            centre - half < cross.get(upper)! + upperHalf;
+          if (!inInterval && !hitsUpperBox) continue;
+          const leftTarget = Math.min(intervalMin, cross.get(upper)! - upperHalf) - half - 16;
+          const rightTarget = Math.max(intervalMax, cross.get(upper)! + upperHalf) + half + 16;
+          const shift =
+            Math.abs(leftTarget - centre) <= Math.abs(rightTarget - centre)
+              ? leftTarget - centre
+              : rightTarget - centre;
+          shiftBlock(blockOf.get(id)!, shift);
+        }
+      }
+      for (const gen of generations) {
+        const row = blocksByGen.get(gen)!;
+        row.sort((x, y) => blockCentre(x) - blockCentre(y));
+        enforceSpacing(row);
+      }
     }
 
     // Normalise this component and pack it after the previous ones.
@@ -549,56 +592,57 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   };
   const mainOf = (id: string) => genCentre.get(generation.get(id)!)!;
 
+  // A partner in an earlier generation stretches their box (and name)
+  // down to the other partner's row, so the marriage line is
+  // horizontal instead of bending through the gap.
+  const extendedMainEnd = new Map<string, number>();
+  for (const union of ast.unions) {
+    if (union.partners.length !== 2) continue;
+    const [a, b] = union.partners;
+    if (mainOf(a) === mainOf(b)) continue;
+    const upper = mainOf(a) < mainOf(b) ? a : b;
+    const lower = upper === a ? b : a;
+    const end = mainOf(lower) + 20;
+    extendedMainEnd.set(upper, Math.max(extendedMainEnd.get(upper) ?? 0, end));
+  }
   const nodes: LayoutNode[] = ast.persons.map((person) => {
-    const centre = toXY(cross.get(person.id)!, mainOf(person.id));
-    const size = sizeOf(person);
+    const crossCentre = cross.get(person.id)!;
+    const crossHalf = crossExtentOf(person.id) / 2;
+    const mainStart = mainOf(person.id) - mainExtentOf(person.id) / 2;
+    const mainEnd = Math.max(
+      mainOf(person.id) + mainExtentOf(person.id) / 2,
+      extendedMainEnd.get(person.id) ?? 0,
+    );
+    const cornerA = toXY(crossCentre - crossHalf, mainStart);
+    const cornerB = toXY(crossCentre + crossHalf, mainEnd);
+    const x = Math.min(cornerA.x, cornerB.x);
+    const y = Math.min(cornerA.y, cornerB.y);
+    const width = Math.abs(cornerB.x - cornerA.x);
+    const height = Math.abs(cornerB.y - cornerA.y);
     return {
       person,
-      x: centre.x - size.width / 2,
-      y: centre.y - size.height / 2,
-      cx: centre.x,
-      cy: centre.y,
-      width: size.width,
-      height: size.height,
+      x,
+      y,
+      cx: x + width / 2,
+      cy: y + height / 2,
+      width,
+      height,
       generation: generation.get(person.id)!,
     };
   });
 
   const edges: LayoutEdge[] = [];
-  // Elbow marriage lines in the same generation gap get staggered
-  // heights so they do not merge into one line.
-  const elbowGapMain = new Map<number, number>();
-  {
-    const byLowerGen = new Map<number, number[]>();
-    ast.unions.forEach((union, unionIndex) => {
-      if (union.partners.length !== 2) return;
-      const [a, b] = union.partners;
-      if (mainOf(a) === mainOf(b)) return;
-      const lowerGen = Math.max(generation.get(a)!, generation.get(b)!);
-      const list = byLowerGen.get(lowerGen) ?? [];
-      list.push(unionIndex);
-      byLowerGen.set(lowerGen, list);
-    });
-    for (const [lowerGen, list] of byLowerGen) {
-      list.forEach((unionIndex, level) => {
-        elbowGapMain.set(
-          unionIndex,
-          genTop.get(lowerGen)! - generationGap / 2 + (level - (list.length - 1) / 2) * 11,
-        );
-      });
-    }
-  }
-
   const junction = (unionIndex: number) => {
     const union = ast.unions[unionIndex];
     if (union.partners.length === 2 && mainOf(union.partners[0]) !== mainOf(union.partners[1])) {
-      // Partners in different generations: the marriage line runs
-      // horizontally in the gap between generations, and the child
-      // trunk drops from its centre.
+      // Partners in different generations: the marriage line is
+      // horizontal at the lower partner's row (the upper partner's
+      // box stretches down to it), and the child trunk drops from
+      // its centre.
       const [a, b] = union.partners;
       return {
         crossPos: (cross.get(a)! + cross.get(b)!) / 2,
-        mainPos: elbowGapMain.get(unionIndex)!,
+        mainPos: Math.max(mainOf(a), mainOf(b)),
       };
     }
     const crossPos = union.partners.reduce((s, p) => s + cross.get(p)!, 0) / union.partners.length;
@@ -606,56 +650,14 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     return { crossPos, mainPos };
   };
 
-  // Vertical stubs of elbow marriage lines get separate lanes per
-  // person, so lines never overlap each other (or the person's own
-  // parent drop at their centre).
-  const stubCross = new Map<string, number>();
-  {
-    const elbowUnionsOf = new Map<string, number[]>();
-    ast.unions.forEach((union, unionIndex) => {
-      if (union.partners.length !== 2) return;
-      const [a, b] = union.partners;
-      if (mainOf(a) === mainOf(b)) return;
-      for (const partner of union.partners) {
-        const list = elbowUnionsOf.get(partner) ?? [];
-        list.push(unionIndex);
-        elbowUnionsOf.set(partner, list);
-      }
-    });
-    for (const [person, list] of elbowUnionsOf) {
-      list.forEach((unionIndex, i) => {
-        let offset = (i - (list.length - 1) / 2) * 10;
-        if (Math.abs(offset) < 8 && parentsOf.has(person)) {
-          const union = ast.unions[unionIndex];
-          const other = union.partners.find((p) => p !== person)!;
-          const direction = Math.sign(cross.get(other)! - cross.get(person)!) || 1;
-          offset += direction * 10;
-        }
-        stubCross.set(`${unionIndex}:${person}`, cross.get(person)! + offset);
-      });
-    }
-  }
-
   ast.unions.forEach((union, unionIndex) => {
     if (union.partners.length !== 2) return;
     const [a, b] = union.partners;
-    // Partners in different generations (pinned, or a generation
-    // conflict): short vertical stubs from each partner to a horizontal
-    // marriage line in the gap between generations, instead of a long
-    // vertical stretch. The horizontal segment also stays clear of the
-    // persons standing in either row.
-    const gapMain = elbowGapMain.get(unionIndex)!;
-    const points =
-      mainOf(a) === mainOf(b)
-        ? [toXY(cross.get(a)!, mainOf(a)), toXY(cross.get(b)!, mainOf(b))]
-        : [
-            toXY(cross.get(a)!, mainOf(a)),
-            toXY(stubCross.get(`${unionIndex}:${a}`)!, mainOf(a)),
-            toXY(stubCross.get(`${unionIndex}:${a}`)!, gapMain),
-            toXY(stubCross.get(`${unionIndex}:${b}`)!, gapMain),
-            toXY(stubCross.get(`${unionIndex}:${b}`)!, mainOf(b)),
-            toXY(cross.get(b)!, mainOf(b)),
-          ];
+    // Marriage lines are horizontal. Partners in different
+    // generations connect at the lower partner's row, where the
+    // upper partner's stretched box reaches.
+    const lowerMain = Math.max(mainOf(a), mainOf(b));
+    const points = [toXY(cross.get(a)!, lowerMain), toXY(cross.get(b)!, lowerMain)];
     edges.push({ kind: "partner", unionIndex, style: union.status, points });
   });
 

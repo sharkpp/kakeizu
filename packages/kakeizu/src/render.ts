@@ -469,7 +469,16 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
       const columns = person.name.split("\n").slice(0, 2);
       const note = person.note?.split("\n")[0];
       const charSize = 16;
-      const step = 19;
+      // A stretched box (partner in an earlier generation) stretches
+      // the name column with it, within reason.
+      const step = Math.min(
+        36,
+        Math.max(
+          19,
+          (node.height - 18) /
+            Math.max(1, [...columns[0]].length + (note ? [...note].length + 1 : 0)),
+        ),
+      );
       const mainColumn = [...columns[0]];
       const noteChars = note ? [...note] : [];
       const totalChars = mainColumn.length + (noteChars.length ? noteChars.length + 1 : 0);
@@ -488,8 +497,12 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
         // Brackets and similar glyphs rotate 90 degrees in vertical
         // writing, so （女帝） reads top-to-bottom as ︵女帝︶.
         const rotated = new Set("（）()「」『』【】〈〉《》［］[]｛｝{}ー〜~…‥");
-        chars.forEach((ch, i) => {
-          const y = topY + i * charStep;
+        let cursorY = topY;
+        chars.forEach((ch) => {
+          const y = cursorY;
+          // Brackets take a narrower advance, so no blank gap opens
+          // before or after them.
+          cursorY += rotated.has(ch) ? size * 0.72 : charStep;
           const transform = rotated.has(ch)
             ? ` transform="rotate(90 ${num(x)} ${num(y - size * 0.35)})"`
             : "";
@@ -531,7 +544,7 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
         const nameSpan = Math.max(0, (shown.length - 1) * step);
         const rubyStep =
           rubyChars.length > 1
-            ? Math.min(13, Math.max(10.5, nameSpan / (rubyChars.length - 1)))
+            ? Math.min(20, Math.max(10.5, nameSpan / (rubyChars.length - 1)))
             : 0;
         const rubySpan = (rubyChars.length - 1) * rubyStep;
         drawColumn(
