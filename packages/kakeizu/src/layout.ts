@@ -822,19 +822,40 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       for (let i = 1; i < edge.points.length && !detoured; i++) {
         const a = edge.points[i - 1];
         const b = edge.points[i];
-        for (const node of nodes) {
-          if (exempt.has(node.person.id)) continue;
-          if (!segmentHitsNode(a, b, node)) continue;
+        const blockers = nodes.filter(
+          (node) => !exempt.has(node.person.id) && segmentHitsNode(a, b, node),
+        );
+        if (blockers.length > 0) {
           const clearance = 10;
           let detour: { x: number; y: number }[];
           if (a.x === b.x) {
-            const leftX = node.x - clearance;
-            const rightX = node.x + node.width + clearance;
-            const detourX = Math.abs(a.x - leftX) <= Math.abs(a.x - rightX) ? leftX : rightX;
+            // Detour around every blocking box in one straight channel,
+            // so a long auxiliary line runs vertically beside the column
+            // instead of hugging each box contour.
             const top = Math.min(a.y, b.y);
             const bottom = Math.max(a.y, b.y);
-            const y1 = Math.max(top, node.y - clearance);
-            const y2 = Math.min(bottom, node.y + node.height + clearance);
+            const leftX = Math.min(...blockers.map((n) => n.x)) - clearance;
+            const rightX = Math.max(...blockers.map((n) => n.x + n.width)) + clearance;
+            const channelHits = (x: number) =>
+              nodes.filter(
+                (n) =>
+                  !exempt.has(n.person.id) &&
+                  x > n.x + 2 &&
+                  x < n.x + n.width - 2 &&
+                  Math.max(top, n.y + 2) < Math.min(bottom, n.y + n.height - 2),
+              ).length;
+            const leftHits = channelHits(leftX);
+            const rightHits = channelHits(rightX);
+            const detourX =
+              leftHits < rightHits ||
+              (leftHits === rightHits && Math.abs(a.x - leftX) <= Math.abs(a.x - rightX))
+                ? leftX
+                : rightX;
+            const y1 = Math.max(top, Math.min(...blockers.map((n) => n.y)) - clearance);
+            const y2 = Math.min(
+              bottom,
+              Math.max(...blockers.map((n) => n.y + n.height)) + clearance,
+            );
             detour =
               a.y <= b.y
                 ? [
@@ -850,13 +871,27 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
                     { x: a.x, y: y1 },
                   ];
           } else {
-            const topY = node.y - clearance;
-            const bottomY = node.y + node.height + clearance;
-            const detourY = Math.abs(a.y - topY) <= Math.abs(a.y - bottomY) ? topY : bottomY;
             const left = Math.min(a.x, b.x);
             const right = Math.max(a.x, b.x);
-            const x1 = Math.max(left, node.x - clearance);
-            const x2 = Math.min(right, node.x + node.width + clearance);
+            const topY = Math.min(...blockers.map((n) => n.y)) - clearance;
+            const bottomY = Math.max(...blockers.map((n) => n.y + n.height)) + clearance;
+            const channelHits = (y: number) =>
+              nodes.filter(
+                (n) =>
+                  !exempt.has(n.person.id) &&
+                  y > n.y + 2 &&
+                  y < n.y + n.height - 2 &&
+                  Math.max(left, n.x + 2) < Math.min(right, n.x + n.width - 2),
+              ).length;
+            const topHits = channelHits(topY);
+            const bottomHits = channelHits(bottomY);
+            const detourY =
+              topHits < bottomHits ||
+              (topHits === bottomHits && Math.abs(a.y - topY) <= Math.abs(a.y - bottomY))
+                ? topY
+                : bottomY;
+            const x1 = Math.max(left, Math.min(...blockers.map((n) => n.x)) - clearance);
+            const x2 = Math.min(right, Math.max(...blockers.map((n) => n.x + n.width)) + clearance);
             detour =
               a.x <= b.x
                 ? [

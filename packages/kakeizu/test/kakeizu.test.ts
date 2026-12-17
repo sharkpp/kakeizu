@@ -648,3 +648,33 @@ describe("GEDCOM import", () => {
     expect(report.dropped.map((d) => d.label).join()).toContain("表せない形式");
   });
 });
+
+describe("long auxiliary lines", () => {
+  it("runs in one straight channel instead of hugging box contours", () => {
+    // Succession-like chain with a side branch feeding the last person
+    // (the Tokugawa Yoshimune pattern).
+    const src = `kakeizu 1
+person p0 name="初代"
+person side name="傍系"
+person p1 name="二代"
+person p2 name="三代"
+person p3 name="四代"
+person p4 name="五代"
+child side of p0
+child p1 of p0
+child p2 of p1
+child p3 of p2
+child p4 of p3 relation=adopted primary=true
+child p4 of side
+`;
+    const { layout, diagnostics } = renderKakeizu(src);
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    const aux = layout!.edges.find((e) => e.auxiliary && e.childId === "p4");
+    expect(aux).toBeTruthy();
+    // One vertical channel: at most a jog at each end.
+    expect(aux!.points.length).toBeLessThanOrEqual(6);
+    const xs = aux!.points.map((p) => p.x);
+    const channelX = xs[1];
+    expect(xs.filter((x) => x === channelX).length).toBeGreaterThanOrEqual(2);
+  });
+});
