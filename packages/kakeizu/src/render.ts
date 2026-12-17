@@ -221,6 +221,22 @@ function polylinePath(
     };
   });
 
+  // A corner that lands in the middle of another edge's segment is a
+  // T-junction (three-way fork): keep it sharp, no rounding there.
+  const isTJunction = (point: Point): boolean => {
+    for (const other of allEdges) {
+      if (other === edge) continue;
+      for (let j = 1; j < other.points.length; j++) {
+        const a = other.points[j - 1];
+        const b = other.points[j];
+        const crossProduct = (point.x - a.x) * (b.y - a.y) - (point.y - a.y) * (b.x - a.x);
+        if (Math.abs(crossProduct) > 0.5) continue;
+        const dot = (point.x - a.x) * (point.x - b.x) + (point.y - a.y) * (point.y - b.y);
+        if (dot < -1) return true;
+      }
+    }
+    return false;
+  };
   const cornerRadius = 9;
   const hopRadius = 7;
   let d = `M ${num(offsetPoints[0].x)} ${num(offsetPoints[0].y)}`;
@@ -240,8 +256,12 @@ function polylinePath(
       i > 1 ? Math.hypot(from.x - points[i - 2].x, from.y - points[i - 2].y) : Infinity;
     const nextLength =
       i < points.length - 1 ? Math.hypot(points[i + 1].x - to.x, points[i + 1].y - to.y) : Infinity;
-    const startTrim = i > 1 ? Math.min(cornerRadius, prevLength / 2, length / 2) : 0;
-    const endTrim = i < points.length - 1 ? Math.min(cornerRadius, length / 2, nextLength / 2) : 0;
+    const startTrim =
+      i > 1 && !isTJunction(from) ? Math.min(cornerRadius, prevLength / 2, length / 2) : 0;
+    const endTrim =
+      i < points.length - 1 && !isTJunction(to)
+        ? Math.min(cornerRadius, length / 2, nextLength / 2)
+        : 0;
     for (const { point, distance } of segmentCrossings(edge, from, to, allEdges, mainVertical)) {
       if (distance <= startTrim + hopRadius + 1) continue;
       if (distance >= length - endTrim - hopRadius - 1) continue;

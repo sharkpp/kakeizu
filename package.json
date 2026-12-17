@@ -1,6 +1,6 @@
 {
   "name": "kakeizu-monorepo",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "家系図の記述言語・描画ライブラリとプレイグランド",
   "license": "MIT",

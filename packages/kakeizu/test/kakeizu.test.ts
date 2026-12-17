@@ -469,6 +469,46 @@ child kid of parent
     expect(beforeLast.x).toBeCloseTo(last.x);
   });
 
+  it("never routes a line through a person's box", () => {
+    const { ast, layout } = renderKakeizu(`kakeizu 1
+person top gender=male generation=0
+person mid gender=male
+person wife gender=female
+person kid
+union top + wife
+union mid + wife
+child wife of mid
+child kid of top + wife
+`);
+    // Every segment either avoids every box or belongs to that person.
+    for (const edge of layout!.edges) {
+      const own = new Set<string>();
+      const union = ast!.unions[edge.unionIndex];
+      for (const partner of union.partners) own.add(partner);
+      if (edge.childId) own.add(edge.childId);
+      for (let i = 1; i < edge.points.length; i++) {
+        const a = edge.points[i - 1];
+        const b = edge.points[i];
+        for (const node of layout!.nodes) {
+          if (own.has(node.person.id)) continue;
+          const vertical =
+            a.x === b.x &&
+            a.x > node.x + 2 &&
+            a.x < node.x + node.width - 2 &&
+            Math.max(Math.min(a.y, b.y), node.y + 2) <
+              Math.min(Math.max(a.y, b.y), node.y + node.height - 2);
+          const horizontal =
+            a.y === b.y &&
+            a.y > node.y + 2 &&
+            a.y < node.y + node.height - 2 &&
+            Math.max(Math.min(a.x, b.x), node.x + 2) <
+              Math.min(Math.max(a.x, b.x), node.x + node.width - 2);
+          expect(vertical || horizontal).toBe(false);
+        }
+      }
+    }
+  });
+
   it("places marriage partners side by side", () => {
     const { layout } = renderKakeizu(`kakeizu 1
 person a gender=male

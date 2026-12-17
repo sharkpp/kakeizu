@@ -495,20 +495,40 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   });
 
   const edges: LayoutEdge[] = [];
+  // Elbow marriage lines in the same generation gap get staggered
+  // heights so they do not merge into one line.
+  const elbowGapMain = new Map<number, number>();
+  {
+    const byLowerGen = new Map<number, number[]>();
+    ast.unions.forEach((union, unionIndex) => {
+      if (union.partners.length !== 2) return;
+      const [a, b] = union.partners;
+      if (mainOf(a) === mainOf(b)) return;
+      const lowerGen = Math.max(generation.get(a)!, generation.get(b)!);
+      const list = byLowerGen.get(lowerGen) ?? [];
+      list.push(unionIndex);
+      byLowerGen.set(lowerGen, list);
+    });
+    for (const [lowerGen, list] of byLowerGen) {
+      list.forEach((unionIndex, level) => {
+        elbowGapMain.set(
+          unionIndex,
+          genTop.get(lowerGen)! - generationGap / 2 + (level - (list.length - 1) / 2) * 11,
+        );
+      });
+    }
+  }
+
   const junction = (unionIndex: number) => {
     const union = ast.unions[unionIndex];
     if (union.partners.length === 2 && mainOf(union.partners[0]) !== mainOf(union.partners[1])) {
-      // Elbow partner line: drop the child trunk from the horizontal
-      // segment on the children's side, not from the vertical segment
-      // (where it would overlap the marriage line).
+      // Partners in different generations: the marriage line runs
+      // horizontally in the gap between generations, and the child
+      // trunk drops from its centre.
       const [a, b] = union.partners;
-      const lower = mainOf(a) > mainOf(b) ? a : b;
-      // Drop from the centre: the elbow's vertical segment is at the
-      // partners' midpoint, and the trunk continues it straight down
-      // from the corner on the children's side.
       return {
         crossPos: (cross.get(a)! + cross.get(b)!) / 2,
-        mainPos: mainOf(lower),
+        mainPos: elbowGapMain.get(unionIndex)!,
       };
     }
     const crossPos = union.partners.reduce((s, p) => s + cross.get(p)!, 0) / union.partners.length;
@@ -520,14 +540,18 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     if (union.partners.length !== 2) return;
     const [a, b] = union.partners;
     // Partners in different generations (pinned, or a generation
-    // conflict) connect with an orthogonal elbow, not a diagonal.
+    // conflict): short vertical stubs from each partner to a horizontal
+    // marriage line in the gap between generations, instead of a long
+    // vertical stretch. The horizontal segment also stays clear of the
+    // persons standing in either row.
+    const gapMain = elbowGapMain.get(unionIndex)!;
     const points =
       mainOf(a) === mainOf(b)
         ? [toXY(cross.get(a)!, mainOf(a)), toXY(cross.get(b)!, mainOf(b))]
         : [
             toXY(cross.get(a)!, mainOf(a)),
-            toXY((cross.get(a)! + cross.get(b)!) / 2, mainOf(a)),
-            toXY((cross.get(a)! + cross.get(b)!) / 2, mainOf(b)),
+            toXY(cross.get(a)!, gapMain),
+            toXY(cross.get(b)!, gapMain),
             toXY(cross.get(b)!, mainOf(b)),
           ];
     edges.push({ kind: "partner", unionIndex, style: union.status, points });
@@ -584,10 +608,14 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const union = ast.unions[unionIndex];
     const j = junction(unionIndex);
     let trunkCross = j.crossPos;
-    const span = union.partners.flatMap((partner) => [
-      cross.get(partner)! - crossExtentOf(partner) / 2,
-      cross.get(partner)! + crossExtentOf(partner) / 2,
-    ]);
+    const elbow =
+      union.partners.length === 2 && mainOf(union.partners[0]) !== mainOf(union.partners[1]);
+    const span = elbow
+      ? union.partners.map((partner) => cross.get(partner)!)
+      : union.partners.flatMap((partner) => [
+          cross.get(partner)! - crossExtentOf(partner) / 2,
+          cross.get(partner)! + crossExtentOf(partner) / 2,
+        ]);
     if (children.length === 1) {
       const childCross = cross.get(children[0])!;
       if (Math.abs(childCross - trunkCross) <= 56) {
@@ -640,6 +668,108 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   for (const link of primary.values()) edges.push(childEdge(link, false));
   for (const link of ast.children) {
     if (primary.get(link.child) !== link) edges.push(childEdge(link, true));
+  }
+
+  // No line may pass through a person's box. Detour segments around
+  // any box they would cross (the edge's own persons are exempt).
+  const exemptOf = (edge: LayoutEdge): Set<string> => {
+    const union = ast.unions[edge.unionIndex];
+    const ids = new Set<string>(union.partners);
+    if (edge.childId) ids.add(edge.childId);
+    return ids;
+  };
+  const segmentHitsNode = (
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    node: LayoutNode,
+  ): boolean => {
+    const margin = 2;
+    if (a.x === b.x) {
+      return (
+        a.x > node.x + margin &&
+        a.x < node.x + node.width - margin &&
+        Math.max(Math.min(a.y, b.y), node.y + margin) <
+          Math.min(Math.max(a.y, b.y), node.y + node.height - margin)
+      );
+    }
+    if (a.y === b.y) {
+      return (
+        a.y > node.y + margin &&
+        a.y < node.y + node.height - margin &&
+        Math.max(Math.min(a.x, b.x), node.x + margin) <
+          Math.min(Math.max(a.x, b.x), node.x + node.width - margin)
+      );
+    }
+    return false;
+  };
+  for (const edge of edges) {
+    const exempt = exemptOf(edge);
+    for (let attempt = 0; attempt < 24; attempt++) {
+      let detoured = false;
+      for (let i = 1; i < edge.points.length && !detoured; i++) {
+        const a = edge.points[i - 1];
+        const b = edge.points[i];
+        for (const node of nodes) {
+          if (exempt.has(node.person.id)) continue;
+          if (!segmentHitsNode(a, b, node)) continue;
+          const clearance = 10;
+          let detour: { x: number; y: number }[];
+          if (a.x === b.x) {
+            const leftX = node.x - clearance;
+            const rightX = node.x + node.width + clearance;
+            const detourX = Math.abs(a.x - leftX) <= Math.abs(a.x - rightX) ? leftX : rightX;
+            const top = Math.min(a.y, b.y);
+            const bottom = Math.max(a.y, b.y);
+            const y1 = Math.max(top, node.y - clearance);
+            const y2 = Math.min(bottom, node.y + node.height + clearance);
+            detour =
+              a.y <= b.y
+                ? [
+                    { x: a.x, y: y1 },
+                    { x: detourX, y: y1 },
+                    { x: detourX, y: y2 },
+                    { x: a.x, y: y2 },
+                  ]
+                : [
+                    { x: a.x, y: y2 },
+                    { x: detourX, y: y2 },
+                    { x: detourX, y: y1 },
+                    { x: a.x, y: y1 },
+                  ];
+          } else {
+            const topY = node.y - clearance;
+            const bottomY = node.y + node.height + clearance;
+            const detourY = Math.abs(a.y - topY) <= Math.abs(a.y - bottomY) ? topY : bottomY;
+            const left = Math.min(a.x, b.x);
+            const right = Math.max(a.x, b.x);
+            const x1 = Math.max(left, node.x - clearance);
+            const x2 = Math.min(right, node.x + node.width + clearance);
+            detour =
+              a.x <= b.x
+                ? [
+                    { x: x1, y: a.y },
+                    { x: x1, y: detourY },
+                    { x: x2, y: detourY },
+                    { x: x2, y: a.y },
+                  ]
+                : [
+                    { x: x2, y: a.y },
+                    { x: x2, y: detourY },
+                    { x: x1, y: detourY },
+                    { x: x1, y: a.y },
+                  ];
+          }
+          edge.points.splice(i, 0, ...detour);
+          detoured = true;
+          break;
+        }
+      }
+      if (!detoured) break;
+    }
+    // Drop consecutive duplicates and collinear middle points.
+    edge.points = edge.points.filter(
+      (point, i, all) => i === 0 || point.x !== all[i - 1].x || point.y !== all[i - 1].y,
+    );
   }
 
   return {
