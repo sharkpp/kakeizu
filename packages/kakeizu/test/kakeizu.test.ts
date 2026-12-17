@@ -433,3 +433,36 @@ child c of g1 + g2 relation=adopted
     expect(arcs.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("line routing", () => {
+  it("rounds corners instead of right angles", () => {
+    const { svg } = renderKakeizu(`kakeizu 1
+person a gender=male
+person b gender=female
+person c
+person d
+union a + b
+child c of a + b
+child d of a + b
+`);
+    expect(svg).toContain(" Q ");
+  });
+
+  it("drops a single child from the centre with a smooth curve when offset", () => {
+    const { svg, layout } = renderKakeizu(`kakeizu 1
+person parent gender=male
+person kid
+person other
+union parent + other
+child kid of parent
+`);
+    const edge = layout!.edges.find((e) => e.childId === "kid")!;
+    if (edge.curve) {
+      expect(svg).toContain(" C ");
+      expect(edge.points.length).toBe(2);
+    } else {
+      // Perfectly centred: a straight vertical drop.
+      expect(edge.points[0].x).toBeCloseTo(edge.points[edge.points.length - 1].x);
+    }
+  });
+});

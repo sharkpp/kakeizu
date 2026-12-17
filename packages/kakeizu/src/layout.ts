@@ -330,7 +330,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       }
       return rel.filter((r) => inComponent.has(r) && cross.has(r));
     };
-    for (let sweep = 0; sweep < 4; sweep++) {
+    for (let sweep = 0; sweep < 8; sweep++) {
       const order = sweep % 2 === 0 ? generations : [...generations].reverse();
       for (const gen of order) {
         const blocks = blocksByGen.get(gen)!;
@@ -355,7 +355,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       const placed = union.partners.filter((p) => cross.has(p));
       return placed.reduce((s, p) => s + cross.get(p)!, 0) / placed.length;
     };
-    for (let iter = 0; iter < 10; iter++) {
+    for (let iter = 0; iter < 30; iter++) {
       for (const [unionIndex, children] of childrenOfUnion) {
         const union = ast.unions[unionIndex];
         if (!union.partners.some((p) => inComponent.has(p))) continue;
@@ -373,6 +373,24 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         const delta = (unionCentre(unionIndex) - childCentre) * 0.5;
         const childBlocks = new Set(children.map((ch) => blockOf.get(ch)!));
         for (const block of childBlocks) shiftBlock(block, delta);
+      }
+      // Partners pull toward each other, so a spouse is not stranded
+      // far from the person they connect to (e.g. several wives of one
+      // husband). Spacing enforcement keeps blocks from overlapping.
+      for (const union of ast.unions) {
+        if (union.partners.length !== 2) continue;
+        const [a, b] = union.partners;
+        if (!inComponent.has(a) || !inComponent.has(b)) continue;
+        const blockA = blockOf.get(a)!;
+        const blockB = blockOf.get(b)!;
+        if (blockA === blockB) continue;
+        const gap = cross.get(b)! - cross.get(a)!;
+        const ideal = crossExtentOf(a) / 2 + PARTNER_GAP + crossExtentOf(b) / 2;
+        if (Math.abs(gap) > ideal) {
+          const pull = ((Math.abs(gap) - ideal) / 2) * 0.3 * Math.sign(gap);
+          shiftBlock(blockA, pull);
+          shiftBlock(blockB, -pull);
+        }
       }
       for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
     }
@@ -436,9 +454,11 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       // (where it would overlap the marriage line).
       const [a, b] = union.partners;
       const lower = mainOf(a) > mainOf(b) ? a : b;
-      const midCross = (cross.get(a)! + cross.get(b)!) / 2;
+      // Drop from the centre: the elbow's vertical segment is at the
+      // partners' midpoint, and the trunk continues it straight down
+      // from the corner on the children's side.
       return {
-        crossPos: (midCross + cross.get(lower)!) / 2,
+        crossPos: (cross.get(a)! + cross.get(b)!) / 2,
         mainPos: mainOf(lower),
       };
     }
@@ -506,18 +526,75 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     }
   }
 
+  // Trunk position per union: from the centre, snapped to a child's
+  // drop when it is close, so the bus does not jog a few pixels and
+  // come straight back. A single child gets a straight drop whenever
+  // the child's centre is over the partners' span.
+  const trunkCrossByUnion = new Map<number, number>();
+  for (const [unionIndex, children] of childrenOfUnion) {
+    const union = ast.unions[unionIndex];
+    const j = junction(unionIndex);
+    let trunkCross = j.crossPos;
+    const span = union.partners.flatMap((partner) => [
+      cross.get(partner)! - crossExtentOf(partner) / 2,
+      cross.get(partner)! + crossExtentOf(partner) / 2,
+    ]);
+    if (children.length === 1) {
+      const childCross = cross.get(children[0])!;
+      if (Math.abs(childCross - trunkCross) <= 56) {
+        trunkCross = Math.min(Math.max(childCross, Math.min(...span)), Math.max(...span));
+      }
+    } else {
+      let nearest: number | null = null;
+      for (const child of children) {
+        const childCross = cross.get(child)!;
+        if (
+          Math.abs(childCross - trunkCross) <= 20 &&
+          (nearest === null || Math.abs(childCross - trunkCross) < Math.abs(nearest - trunkCross))
+        ) {
+          nearest = childCross;
+        }
+      }
+      if (nearest !== null) trunkCross = nearest;
+    }
+    trunkCrossByUnion.set(unionIndex, trunkCross);
+  }
+
   const childEdge = (link: ChildLink, auxiliary: boolean): LayoutEdge => {
     const j = junction(link.unionIndex);
+    const trunkCross = trunkCrossByUnion.get(link.unionIndex) ?? j.crossPos;
     const childCross = cross.get(link.child)!;
     const childMain = mainOf(link.child);
     const busMain =
       busMainByUnion.get(link.unionIndex) ??
       genTop.get(generation.get(link.child)!)! - generationGap / 2;
+    const childTop = childMain - mainExtentOf(link.child) / 2;
+    // A single child close to the centre gets a smooth direct drop
+    // instead of a bus with a small jog that bends and comes back.
+    const siblings = childrenOfUnion.get(link.unionIndex) ?? [];
+    if (
+      !auxiliary &&
+      siblings.length === 1 &&
+      Math.abs(childCross - j.crossPos) > 2 &&
+      Math.abs(childCross - j.crossPos) <= 120 &&
+      childTop - j.mainPos >= 48 &&
+      childTop - j.mainPos <= 220
+    ) {
+      return {
+        kind: "child",
+        unionIndex: link.unionIndex,
+        childId: link.child,
+        style: link.relation,
+        auxiliary,
+        curve: true,
+        points: [toXY(j.crossPos, j.mainPos), toXY(childCross, childTop)],
+      };
+    }
     const points = [
-      toXY(j.crossPos, j.mainPos),
-      toXY(j.crossPos, busMain),
+      toXY(trunkCross, j.mainPos),
+      toXY(trunkCross, busMain),
       toXY(childCross, busMain),
-      toXY(childCross, childMain - mainExtentOf(link.child) / 2),
+      toXY(childCross, childTop),
     ];
     // Drop consecutive duplicates (single child straight below the union).
     const deduped = points.filter(

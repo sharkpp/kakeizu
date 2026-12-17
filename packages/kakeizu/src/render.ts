@@ -186,65 +186,111 @@ function segmentCrossings(
 }
 
 /**
- * One segment as a path, offset perpendicular by `offset`, hopping over
- * crossed lines with a small semicircle instead of touching them, as in
- * Japanese genealogy charts. No crossing is drawn as an intersection.
+ * A polyline as a path with rounded corners, offset perpendicular by
+ * `offset` (for double lines), hopping over crossed lines with a small
+ * semicircle instead of touching them. No right-angle corners and no
+ * crossing drawn as an intersection.
  */
-function segmentPath(
+function polylinePath(
   edge: LayoutEdge,
-  from: Point,
-  to: Point,
   allEdges: LayoutEdge[],
   mainVertical: boolean,
   offset: number,
 ): string {
-  const length = Math.hypot(to.x - from.x, to.y - from.y);
-  if (length === 0) return "";
-  const ux = (to.x - from.x) / length;
-  const uy = (to.y - from.y) / length;
-  const px = -uy * offset;
-  const py = ux * offset;
-  let d = `M ${num(from.x + px)} ${num(from.y + py)}`;
-  const radius = 7;
-  for (const { point, distance } of segmentCrossings(edge, from, to, allEdges, mainVertical)) {
-    if (distance <= radius + 1 || distance >= length - radius - 1) continue;
-    d += ` L ${num(point.x + px - ux * radius)} ${num(point.y + py - uy * radius)}`;
-    d += ` A ${radius} ${radius} 0 0 1 ${num(point.x + px + ux * radius)} ${num(point.y + py + uy * radius)}`;
+  const points = edge.points;
+  if (points.length < 2) return "";
+  if (edge.curve && points.length === 2) {
+    const [a, b] = points;
+    if (mainVertical) {
+      const dy = (b.y - a.y) * 0.55;
+      return (
+        `M ${num(a.x + offset)} ${num(a.y)} ` +
+        `C ${num(a.x + offset)} ${num(a.y + dy)}, ${num(b.x + offset)} ${num(b.y - dy)}, ` +
+        `${num(b.x + offset)} ${num(b.y)}`
+      );
+    }
+    const dx = (b.x - a.x) * 0.55;
+    return (
+      `M ${num(a.x)} ${num(a.y + offset)} ` +
+      `C ${num(a.x + dx)} ${num(a.y + offset)}, ${num(b.x - dx)} ${num(b.y + offset)}, ` +
+      `${num(b.x)} ${num(b.y + offset)}`
+    );
   }
-  d += ` L ${num(to.x + px)} ${num(to.y + py)}`;
+  // Offset points: miter joins for orthogonal corners.
+  const normals: Point[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const dx = points[i].x - points[i - 1].x;
+    const dy = points[i].y - points[i - 1].y;
+    const length = Math.hypot(dx, dy) || 1;
+    normals.push({ x: -dy / length, y: dx / length });
+  }
+  const offsetPoints: Point[] = points.map((point, i) => {
+    if (offset === 0) return point;
+    const n1 = normals[Math.max(0, i - 1)];
+    const n2 = normals[Math.min(normals.length - 1, i)];
+    if (i === 0) return { x: point.x + n2.x * offset, y: point.y + n2.y * offset };
+    if (i === points.length - 1) {
+      return { x: point.x + n1.x * offset, y: point.y + n1.y * offset };
+    }
+    return {
+      x: point.x + (n1.x + n2.x) * offset,
+      y: point.y + (n1.y + n2.y) * offset,
+    };
+  });
+
+  const cornerRadius = 9;
+  const hopRadius = 7;
+  let d = `M ${num(offsetPoints[0].x)} ${num(offsetPoints[0].y)}`;
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1];
+    const to = points[i];
+    const oTo = offsetPoints[i];
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    if (length === 0) continue;
+    const ux = (to.x - from.x) / length;
+    const uy = (to.y - from.y) / length;
+    const normal = normals[i - 1];
+    const px = normal.x * offset;
+    const py = normal.y * offset;
+    // Corner trims at both ends of this segment.
+    const prevLength =
+      i > 1 ? Math.hypot(from.x - points[i - 2].x, from.y - points[i - 2].y) : Infinity;
+    const nextLength =
+      i < points.length - 1 ? Math.hypot(points[i + 1].x - to.x, points[i + 1].y - to.y) : Infinity;
+    const startTrim = i > 1 ? Math.min(cornerRadius, prevLength / 2, length / 2) : 0;
+    const endTrim = i < points.length - 1 ? Math.min(cornerRadius, length / 2, nextLength / 2) : 0;
+    for (const { point, distance } of segmentCrossings(edge, from, to, allEdges, mainVertical)) {
+      if (distance <= startTrim + hopRadius + 1) continue;
+      if (distance >= length - endTrim - hopRadius - 1) continue;
+      d += ` L ${num(point.x + px - ux * hopRadius)} ${num(point.y + py - uy * hopRadius)}`;
+      d += ` A ${hopRadius} ${hopRadius} 0 0 1 ${num(point.x + px + ux * hopRadius)} ${num(point.y + py + uy * hopRadius)}`;
+    }
+    if (endTrim > 0) {
+      d += ` L ${num(oTo.x - ux * endTrim)} ${num(oTo.y - uy * endTrim)}`;
+      const nextUx = (points[i + 1].x - to.x) / (nextLength || 1);
+      const nextUy = (points[i + 1].y - to.y) / (nextLength || 1);
+      d += ` Q ${num(oTo.x)} ${num(oTo.y)} ${num(oTo.x + nextUx * endTrim)} ${num(oTo.y + nextUy * endTrim)}`;
+    } else {
+      d += ` L ${num(oTo.x)} ${num(oTo.y)}`;
+    }
+  }
   return d;
 }
 
-/** Path for a single-line edge, with hops at every crossing. */
+/** Path for a single-line edge, with rounded corners and hops. */
 function edgePath(edge: LayoutEdge, allEdges: LayoutEdge[], mainVertical: boolean): string {
-  const parts: string[] = [];
-  for (let i = 1; i < edge.points.length; i++) {
-    parts.push(segmentPath(edge, edge.points[i - 1], edge.points[i], allEdges, mainVertical, 0));
-  }
-  return parts.join(" ");
+  return polylinePath(edge, allEdges, mainVertical, 0);
 }
 
-/** Segment paths offset perpendicular to the edge, for double lines. */
+/** Offset paths for double lines, with rounded corners and hops. */
 function doubleLinePaths(
   edge: LayoutEdge,
   allEdges: LayoutEdge[],
   mainVertical: boolean,
 ): string[] {
-  const paths: string[] = [];
-  for (const sign of [-1, 1]) {
-    for (let i = 1; i < edge.points.length; i++) {
-      const d = segmentPath(
-        edge,
-        edge.points[i - 1],
-        edge.points[i],
-        allEdges,
-        mainVertical,
-        2.6 * sign,
-      );
-      if (d) paths.push(d);
-    }
-  }
-  return paths;
+  return [-2.6, 2.6]
+    .map((offset) => polylinePath(edge, allEdges, mainVertical, offset))
+    .filter((d) => d !== "");
 }
 
 function escapeXml(text: string): string {
