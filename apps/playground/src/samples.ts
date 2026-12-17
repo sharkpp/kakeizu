@@ -85,6 +85,68 @@ child yamashiro of tojiko + shotoku
 `,
   },
   {
+    id: "tokugawa",
+    label: "徳川幕府の歴代将軍",
+    source: `kakeizu 1
+title "徳川幕府の歴代将軍"
+notation japanese
+writing vertical
+legend show
+
+# 実父・出身の家（養子で将軍になった人の出自）
+person hirotada name="松平広忠" gender=male birth=1526 death=1549 note="安祥松平家"
+person yorinobu name="徳川頼宣" gender=male birth=1602 death=1671 note="紀州家（御三家）"
+person mitsusada name="徳川光貞" gender=male birth=1627 death=1705 note="紀州家（御三家）"
+person tsunashige name="徳川綱重" gender=male birth=1644 death=1678 note="甲府家"
+person munetada name="徳川宗尹" gender=male birth=1721 death=1764 note="一橋家（御三卿）"
+person harusada name="徳川治済" gender=male birth=1751 death=1827 note="一橋家（御三卿）"
+person narishun name="徳川斉順" gender=male birth=1801 death=1846 note="紀州家（御三家）"
+
+# 歴代将軍
+person ieyasu name="徳川家康" gender=male birth=1543 death=1616 badge="①" emphasis=true
+person hidetada name="徳川秀忠" gender=male birth=1579 death=1632 badge="②" emphasis=true
+person iemitsu name="徳川家光" gender=male birth=1604 death=1651 badge="③" emphasis=true
+person ietsuna name="徳川家綱" gender=male birth=1641 death=1680 badge="④" emphasis=true
+person tsunayoshi name="徳川綱吉" gender=male birth=1646 death=1709 badge="⑤" emphasis=true note="館林家出身"
+person ienobu name="徳川家宣" gender=male birth=1662 death=1712 badge="⑥" emphasis=true note="甲府家から養子"
+person ietsugu name="徳川家継" gender=male birth=1709 death=1716 badge="⑦" emphasis=true
+person yoshimune name="徳川吉宗" gender=male birth=1684 death=1751 badge="⑧" emphasis=true note="紀州家から養子"
+person ieshige name="徳川家重" gender=male birth=1712 death=1761 badge="⑨" emphasis=true
+person ieharu name="徳川家治" gender=male birth=1737 death=1786 badge="⑩" emphasis=true
+person ienari name="徳川家斉" gender=male birth=1773 death=1841 badge="⑪" emphasis=true note="一橋家から養子"
+person ieyoshi name="徳川家慶" gender=male birth=1793 death=1853 badge="⑫" emphasis=true
+person iesada name="徳川家定" gender=male birth=1824 death=1858 badge="⑬" emphasis=true
+person iemochi name="徳川家茂" gender=male birth=1846 death=1866 badge="⑭" emphasis=true note="紀州家から養子"
+person yoshinobu name="徳川慶喜" gender=male birth=1837 death=1913 badge="⑮" emphasis=true note="実父斉昭・水戸家"
+
+child ieyasu of hirotada
+child hidetada of ieyasu order=1
+child yorinobu of ieyasu order=2
+child mitsusada of yorinobu
+child iemitsu of hidetada
+child ietsuna of iemitsu order=1
+child tsunashige of iemitsu order=2
+child tsunayoshi of iemitsu order=3
+child ienobu of tsunayoshi relation=adopted primary=true
+child ienobu of tsunashige
+child ietsugu of ienobu
+child yoshimune of ietsugu relation=adopted primary=true
+child yoshimune of mitsusada
+child ieshige of yoshimune order=1
+child munetada of yoshimune order=2
+child harusada of munetada
+child ieharu of ieshige
+child ienari of ieharu relation=adopted primary=true
+child ienari of harusada
+child ieyoshi of ienari order=1
+child narishun of ienari order=2
+child iesada of ieyoshi
+child iemochi of iesada relation=adopted primary=true
+child iemochi of narishun
+child yoshinobu of iemochi relation=adopted primary=true
+`,
+  },
+  {
     id: "remarriage",
     label: "再婚・養子・単親",
     source: `kakeizu 1

@@ -75,6 +75,8 @@ export interface ChildLink {
   unionIndex: number;
   relation: ChildRelation;
   order?: number;
+  /** Layout follows this link when a child has several parent links. */
+  primary?: boolean;
   line: number;
 }
 

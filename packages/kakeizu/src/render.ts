@@ -526,9 +526,10 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
           true,
         );
       }
-      if (noteChars.length && shown.length < maxChars) {
+      if (noteChars.length) {
+        const noteMax = Math.max(0, Math.floor((node.height - 20 - shown.length * step) / 15));
         drawColumn(
-          noteChars.slice(0, maxChars - shown.length - 1),
+          noteChars.slice(0, noteMax),
           nameX,
           11.5,
           15,

@@ -24,7 +24,10 @@ export function primaryLinks(ast: Ast): Map<string, ChildLink> {
   }
   const primary = new Map<string, ChildLink>();
   for (const [child, links] of byChild) {
-    primary.set(child, links.find((l) => l.relation === "biological") ?? links[0]);
+    primary.set(
+      child,
+      links.find((l) => l.primary) ?? links.find((l) => l.relation === "biological") ?? links[0],
+    );
   }
   return primary;
 }
@@ -48,12 +51,17 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     if (writing === "vertical") {
       // Size the box to the name (and furigana) instead of a fixed height.
       const nameChars = Math.max(...person.name.split("\n").map((line) => [...line].length));
-      const noteChars = person.note ? [...person.note.split("\n")[0]].length + 1 : 0;
+      const noteChars = person.note ? [...person.note.split("\n")[0]].length : 0;
       const readingHeight = person.reading ? [...person.reading].length * 11 : 0;
-      const contentHeight = Math.max((nameChars + noteChars) * 19, readingHeight);
+      const contentHeight = Math.max(
+        nameChars * 19 + (noteChars ? noteChars * 15 + 12 : 0),
+        readingHeight,
+      );
       return {
-        width: options.nodeWidth ?? (person.reading ? 64 : 46),
-        height: options.nodeHeight ?? Math.min(190, Math.max(64, contentHeight + 30)),
+        width:
+          options.nodeWidth ??
+          Math.max(person.reading ? 64 : 46, person.birth || person.death ? 62 : 46),
+        height: options.nodeHeight ?? Math.min(320, Math.max(64, contentHeight + 34)),
       };
     }
     return {
@@ -543,10 +551,11 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           if (!inInterval && !hitsUpperBox) continue;
           const leftTarget = Math.min(intervalMin, cross.get(upper)! - upperHalf) - half - 16;
           const rightTarget = Math.max(intervalMax, cross.get(upper)! + upperHalf) + half + 16;
+          // Swap to the side matching declaration order relative to
+          // the lower partner, so siblings keep their order instead
+          // of lines wrapping around the long way.
           const shift =
-            Math.abs(leftTarget - centre) <= Math.abs(rightTarget - centre)
-              ? leftTarget - centre
-              : rightTarget - centre;
+            declIndex.get(id)! < declIndex.get(lower)! ? leftTarget - centre : rightTarget - centre;
           shiftBlock(blockOf.get(id)!, shift);
         }
       }

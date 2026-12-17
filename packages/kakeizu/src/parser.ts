@@ -43,6 +43,7 @@ const RESERVED = new Set([
   "since",
   "until",
   "relation",
+  "primary",
   "order",
 ]);
 const ID_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -344,6 +345,7 @@ interface PendingChild {
   refs: [string] | [string, string];
   relation: ChildRelation;
   order?: number;
+  primary?: boolean;
   line: number;
   token: Token;
 }
@@ -579,7 +581,12 @@ export function parseKakeizu(source: string): ParseResult {
           refs = [idA, idB];
           attrStart = 6;
         }
-        const attrs = parseAttributes(tokens.slice(attrStart), ["relation", "order"], lineNo, c);
+        const attrs = parseAttributes(
+          tokens.slice(attrStart),
+          ["relation", "order", "primary"],
+          lineNo,
+          c,
+        );
         if (!childId || !refs || !attrs) break;
         let order: number | undefined;
         const orderAttr = attrs.get("order");
@@ -588,11 +595,24 @@ export function parseKakeizu(source: string): ParseResult {
             c.error("E010", `order は正の整数です: ${orderAttr.value}`, lineNo, orderAttr.token);
           } else order = Number(orderAttr.value);
         }
+        let primary: boolean | undefined;
+        const primaryAttr = attrs.get("primary");
+        if (primaryAttr) {
+          if (primaryAttr.quoted || !["true", "false"].includes(primaryAttr.value)) {
+            c.error(
+              "E010",
+              `primary は true か false です: ${primaryAttr.value}`,
+              lineNo,
+              primaryAttr.token,
+            );
+          } else primary = primaryAttr.value === "true";
+        }
         pendingChildren.push({
           childId,
           refs,
           relation: enumAttr<ChildRelation>(attrs, "relation", RELATIONS, "biological", lineNo, c),
           order,
+          primary,
           line: lineNo,
           token: childTok,
         });
@@ -703,6 +723,7 @@ function resolveReferences(ast: Ast, pending: PendingChild[], c: Collector): voi
       unionIndex,
       relation: p.relation,
       order: p.order,
+      primary: p.primary,
       line: p.line,
     };
     ast.children.push(link);
@@ -744,7 +765,7 @@ function checkSemantics(ast: Ast, c: Collector): void {
     linksByChild.set(link.child, [...(linksByChild.get(link.child) ?? []), link]);
   }
   for (const [childId, links] of linksByChild) {
-    if (links.length > 1) {
+    if (links.length > 1 && !links.some((l) => l.primary)) {
       c.warn(
         "W004",
         `${childId} には複数の親リンクがあります。主たる親（最初の biological、なければ最初のリンク）で配置します`,

@@ -32,7 +32,7 @@
   予約語（`kakeizu`, `title`, `direction`, `theme`, `notation`, `writing`,
   `legend`, `person`, `union`, `child`, `of`, `name`, `gender`, `birth`,
   `death`, `note`, `color`, `reading`, `badge`, `emphasis`, `shape`,
-  `status`, `since`, `until`, `relation`, `order`, `generation`）は ID に使えない。
+  `status`, `since`, `until`, `relation`, `order`, `primary`, `generation`）は ID に使えない。
 - **文字列**: 二重引用符で囲む。使えるエスケープは `\"`, `\\`, `\n` のみ。
   それ以外の `\x` はエラー（E016）。文字列中に生の改行は書けない。
 - **属性**: `キー=値`。`=` の前後に空白を入れない。値は文字列か、空白を含まない
@@ -107,10 +107,11 @@ ID を付けない union は、同じ2人の組み合わせが一意な場合に
 
 ### 3.3 `child` の属性
 
-| キー       | 値                                                       | 既定値       |
-| ---------- | -------------------------------------------------------- | ------------ |
-| `relation` | `biological` / `adopted` / `step` / `foster` / `unknown` | `biological` |
-| `order`    | 正の整数（兄弟姉妹内の並び順。小さいほど先）             | なし         |
+| キー       | 値                                                         | 既定値       |
+| ---------- | ---------------------------------------------------------- | ------------ |
+| `relation` | `biological` / `adopted` / `step` / `foster` / `unknown`   | `biological` |
+| `order`    | 正の整数（兄弟姉妹内の並び順。小さいほど先）               | なし         |
+| `primary`  | `true` / `false`（複数の親リンクがあるとき配置の主にする） | なし         |
 
 `child c of a` のように親1人だけも書ける（単親）。この場合、内部的には
 パートナー不在の暗黙 union が作られる。
@@ -128,7 +129,8 @@ ID を付けない union は、同じ2人の組み合わせが一意な場合に
    精度が粗く前後が確定しない場合はエラーにしない。
 5. **重複する親子リンク**: 同じ子を同じ union の子として2回書くのは E017。
    異なる union の子として複数回書くことは許す（実親と養親など）。
-   レイアウト上の主たる親は「最初の `biological`、なければ最初のリンク」で、
+   レイアウト上の主たる親は「`primary=true` のリンク、なければ最初の
+   `biological`、なければ最初のリンク」で、
    それ以外は補助線として描く（W004 で知らせる）。
 6. **人物が1人もいない**文書は E018。
 7. **警告**（描画は継続する）:
