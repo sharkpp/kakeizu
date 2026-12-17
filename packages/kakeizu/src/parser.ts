@@ -38,6 +38,7 @@ const RESERVED = new Set([
   "badge",
   "emphasis",
   "shape",
+  "generation",
   "status",
   "since",
   "until",
@@ -454,6 +455,7 @@ export function parseKakeizu(source: string): ParseResult {
             "badge",
             "emphasis",
             "shape",
+            "generation",
           ],
           lineNo,
           c,
@@ -476,6 +478,12 @@ export function parseKakeizu(source: string): ParseResult {
           shape: enumAttr<PersonShape>(attrs, "shape", SHAPES, "box", lineNo, c),
           line: lineNo,
         };
+        const generation = attrs.get("generation");
+        if (generation) {
+          if (generation.quoted || !/^\d+$/.test(generation.value)) {
+            c.error("E010", "generation は0以上の整数です", lineNo, generation.token);
+          } else person.generation = Number(generation.value);
+        }
         const emphasis = attrs.get("emphasis");
         if (emphasis) {
           if (emphasis.quoted || !["true", "false"].includes(emphasis.value)) {

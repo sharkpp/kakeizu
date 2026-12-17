@@ -149,58 +149,99 @@ function segmentCrossing(a1: Point, a2: Point, b1: Point, b2: Point): Point | nu
 }
 
 /**
- * Path for a single-line edge. Where a child line crosses a partner line,
- * it hops over with a small semicircle instead of touching, as in
- * Japanese genealogy charts.
+ * Crossings of one segment with segments of other edges. Edges of the
+ * same union share junctions and trunks by design, so they are exempt.
+ * Only the segment running along the generation axis hops; the crossed
+ * segment stays straight, so exactly one hop appears per crossing.
  */
-function edgePath(edge: LayoutEdge, partnerEdges: LayoutEdge[]): string {
-  const points = edge.points;
-  let d = `M ${num(points[0].x)} ${num(points[0].y)}`;
-  for (let i = 1; i < points.length; i++) {
-    const from = points[i - 1];
-    const to = points[i];
-    const crossings: { point: Point; distance: number }[] = [];
-    if (edge.kind === "child") {
-      for (const partner of partnerEdges) {
-        for (let j = 1; j < partner.points.length; j++) {
-          const crossing = segmentCrossing(from, to, partner.points[j - 1], partner.points[j]);
-          if (crossing) {
-            crossings.push({
-              point: crossing,
-              distance: Math.hypot(crossing.x - from.x, crossing.y - from.y),
-            });
-          }
-        }
+function segmentCrossings(
+  edge: LayoutEdge,
+  from: Point,
+  to: Point,
+  allEdges: LayoutEdge[],
+  mainVertical: boolean,
+): { point: Point; distance: number }[] {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  if (length === 0) return [];
+  const vertical = from.x === to.x;
+  const horizontal = from.y === to.y;
+  if (!vertical && !horizontal) return [];
+  if (vertical !== mainVertical) return [];
+  const crossings: { point: Point; distance: number }[] = [];
+  for (const other of allEdges) {
+    if (other === edge || other.unionIndex === edge.unionIndex) continue;
+    for (let j = 1; j < other.points.length; j++) {
+      const crossing = segmentCrossing(from, to, other.points[j - 1], other.points[j]);
+      if (crossing) {
+        crossings.push({
+          point: crossing,
+          distance: Math.hypot(crossing.x - from.x, crossing.y - from.y),
+        });
       }
     }
-    crossings.sort((a, b) => a.distance - b.distance);
-    const length = Math.hypot(to.x - from.x, to.y - from.y);
-    const ux = length === 0 ? 0 : (to.x - from.x) / length;
-    const uy = length === 0 ? 0 : (to.y - from.y) / length;
-    const radius = 7;
-    for (const { point, distance } of crossings) {
-      if (distance <= radius + 1 || distance >= length - radius - 1) continue;
-      d += ` L ${num(point.x - ux * radius)} ${num(point.y - uy * radius)}`;
-      d += ` A ${radius} ${radius} 0 0 1 ${num(point.x + ux * radius)} ${num(point.y + uy * radius)}`;
-    }
-    d += ` L ${num(to.x)} ${num(to.y)}`;
   }
+  crossings.sort((a, b) => a.distance - b.distance);
+  // Merge crossings at (nearly) the same spot, e.g. a double line.
+  return crossings.filter((c, i) => i === 0 || c.distance - crossings[i - 1].distance > 4);
+}
+
+/**
+ * One segment as a path, offset perpendicular by `offset`, hopping over
+ * crossed lines with a small semicircle instead of touching them, as in
+ * Japanese genealogy charts. No crossing is drawn as an intersection.
+ */
+function segmentPath(
+  edge: LayoutEdge,
+  from: Point,
+  to: Point,
+  allEdges: LayoutEdge[],
+  mainVertical: boolean,
+  offset: number,
+): string {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  if (length === 0) return "";
+  const ux = (to.x - from.x) / length;
+  const uy = (to.y - from.y) / length;
+  const px = -uy * offset;
+  const py = ux * offset;
+  let d = `M ${num(from.x + px)} ${num(from.y + py)}`;
+  const radius = 7;
+  for (const { point, distance } of segmentCrossings(edge, from, to, allEdges, mainVertical)) {
+    if (distance <= radius + 1 || distance >= length - radius - 1) continue;
+    d += ` L ${num(point.x + px - ux * radius)} ${num(point.y + py - uy * radius)}`;
+    d += ` A ${radius} ${radius} 0 0 1 ${num(point.x + px + ux * radius)} ${num(point.y + py + uy * radius)}`;
+  }
+  d += ` L ${num(to.x + px)} ${num(to.y + py)}`;
   return d;
 }
 
+/** Path for a single-line edge, with hops at every crossing. */
+function edgePath(edge: LayoutEdge, allEdges: LayoutEdge[], mainVertical: boolean): string {
+  const parts: string[] = [];
+  for (let i = 1; i < edge.points.length; i++) {
+    parts.push(segmentPath(edge, edge.points[i - 1], edge.points[i], allEdges, mainVertical, 0));
+  }
+  return parts.join(" ");
+}
+
 /** Segment paths offset perpendicular to the edge, for double lines. */
-function doubleLinePaths(edge: LayoutEdge): string[] {
-  const offset = 2.6;
+function doubleLinePaths(
+  edge: LayoutEdge,
+  allEdges: LayoutEdge[],
+  mainVertical: boolean,
+): string[] {
   const paths: string[] = [];
   for (const sign of [-1, 1]) {
     for (let i = 1; i < edge.points.length; i++) {
-      const from = edge.points[i - 1];
-      const to = edge.points[i];
-      const length = Math.hypot(to.x - from.x, to.y - from.y);
-      if (length === 0) continue;
-      const px = (-(to.y - from.y) / length) * offset * sign;
-      const py = ((to.x - from.x) / length) * offset * sign;
-      paths.push(`M ${num(from.x + px)} ${num(from.y + py)} L ${num(to.x + px)} ${num(to.y + py)}`);
+      const d = segmentPath(
+        edge,
+        edge.points[i - 1],
+        edge.points[i],
+        allEdges,
+        mainVertical,
+        2.6 * sign,
+      );
+      if (d) paths.push(d);
     }
   }
   return paths;
@@ -311,7 +352,7 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
     );
   }
 
-  const partnerEdges = layout.edges.filter((e) => e.kind === "partner");
+  const mainVertical = layout.direction === "top-down" || layout.direction === "bottom-up";
   const strokeAttrs = (stroke: Stroke, auxiliary?: boolean) =>
     `fill="none" stroke="${theme.edge}" stroke-width="1.6"` +
     (stroke.dash ? ` stroke-dasharray="${stroke.dash}"` : "") +
@@ -319,12 +360,12 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
   for (const edge of layout.edges) {
     const stroke = edgeStroke(edge, notation);
     if (stroke.lines === 2) {
-      for (const d of doubleLinePaths(edge)) {
+      for (const d of doubleLinePaths(edge, layout.edges, mainVertical)) {
         parts.push(`<path d="${d}" ${strokeAttrs(stroke, edge.auxiliary)}/>`);
       }
     } else {
       parts.push(
-        `<path d="${edgePath(edge, partnerEdges)}" ${strokeAttrs(stroke, edge.auxiliary)}/>`,
+        `<path d="${edgePath(edge, layout.edges, mainVertical)}" ${strokeAttrs(stroke, edge.auxiliary)}/>`,
       );
     }
     if (stroke.mark === "x" && edge.points.length >= 2) {
@@ -522,11 +563,11 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
         ],
       };
       if (item.stroke.lines === 2) {
-        for (const d of doubleLinePaths(fakeEdge)) {
+        for (const d of doubleLinePaths(fakeEdge, [], true)) {
           parts.push(`<path d="${d}" ${strokeAttrs(item.stroke)}/>`);
         }
       } else {
-        parts.push(`<path d="${edgePath(fakeEdge, [])}" ${strokeAttrs(item.stroke)}/>`);
+        parts.push(`<path d="${edgePath(fakeEdge, [], true)}" ${strokeAttrs(item.stroke)}/>`);
       }
       if (item.stroke.mark === "x") {
         const mx = x + w / 2;

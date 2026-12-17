@@ -354,3 +354,82 @@ child c of g1 + g2 relation=step
     expect(svg).toContain(" A 7 7 0 0 1 ");
   });
 });
+
+describe("generation pinning", () => {
+  it("pins a person to a generation and relaxes others around them", () => {
+    const { svg, layout, diagnostics } = renderKakeizu(`kakeizu 1
+person iname gender=male
+person wife gender=female
+person kinmei gender=male generation=0
+person kid
+union wife + kinmei
+child wife of iname
+child kid of wife + kinmei
+`);
+    expect(svg).not.toBeNull();
+    const gen = (id: string) => layout!.nodes.find((n) => n.person.id === id)!.generation;
+    expect(gen("kinmei")).toBe(0);
+    expect(gen("iname")).toBe(0);
+    expect(gen("wife")).toBe(1);
+    expect(gen("kid")).toBe(2);
+    // The pinned conflict is explicit intent: no W001.
+    expect(diagnostics.some((d) => d.code === "W001")).toBe(false);
+    // Partner line is an orthogonal elbow (4 points), not a diagonal.
+    const partner = layout!.edges.find((e) => e.kind === "partner")!;
+    expect(partner.points.length).toBe(4);
+  });
+
+  it("rejects invalid generation values", () => {
+    for (const value of ["-1", "1.5", '"0"', "x"]) {
+      const { diagnostics } = parseKakeizu(`kakeizu 1\nperson a generation=${value}\n`);
+      expect(diagnostics.some((d) => d.code === "E010")).toBe(true);
+    }
+    const reserved = parseKakeizu("kakeizu 1\nperson generation\n");
+    expect(reserved.diagnostics.some((d) => d.code === "E005")).toBe(true);
+  });
+
+  it("places the sibling bus above the shallowest child", () => {
+    // tojiko is pulled a generation deeper by her partner; the bus for
+    // umako's children must stay above emishi, not overshoot him.
+    const { layout } = renderKakeizu(`kakeizu 1
+person umako gender=male
+person tojiko gender=female
+person emishi gender=male
+person shotoku gender=male
+person yomei gender=male
+person hashihito gender=female
+union tojiko + shotoku
+union hashihito + yomei
+child tojiko of umako
+child emishi of umako
+child shotoku of hashihito + yomei
+`);
+    const emishi = layout!.nodes.find((n) => n.person.id === "emishi")!;
+    const emishiEdge = layout!.edges.find((e) => e.kind === "child" && e.childId === "emishi")!;
+    const busY = Math.min(...emishiEdge.points.map((p) => p.y));
+    expect(busY).toBeLessThan(emishi.y);
+    // The drop into emishi comes from above, never from below.
+    const last = emishiEdge.points[emishiEdge.points.length - 1];
+    expect(last.y).toBeCloseTo(emishi.y);
+  });
+
+  it("hops at crossings between child lines and buses, and double lines", () => {
+    const { svg } = renderKakeizu(`kakeizu 1
+notation japanese
+person g1 gender=male
+person g2 gender=female
+person p1 gender=male
+person p2 gender=female
+person c
+union g1 + g2
+union p1 + p2
+child p1 of g1 + g2
+child c of p1 + p2
+child c of g1 + g2 relation=adopted
+`);
+    // Adopted = double line in japanese notation; each of its two lines
+    // hops over the parents' marriage line.
+    const arcs = svg!.match(/ A 7 7 0 0 1 /g) ?? [];
+    expect(arcs.length).toBeGreaterThanOrEqual(2);
+  });
+});

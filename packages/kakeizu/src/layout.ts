@@ -100,8 +100,12 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     });
   }
 
-  // --- Generations: partners equal, child = parent + 1 (longest path). ---
-  const generation = new Map<string, number>(ast.persons.map((p) => [p.id, 0]));
+  // --- Generations: partners equal, child = parent + 1 (longest path).
+  // A person with a pinned generation (`generation=N`) never moves;
+  // everyone else relaxes around them. Conflicts involving a pin are
+  // the author's explicit intent, so they do not warn. ---
+  const pinned = new Set(ast.persons.filter((p) => p.generation !== undefined).map((p) => p.id));
+  const generation = new Map<string, number>(ast.persons.map((p) => [p.id, p.generation ?? 0]));
   const maxIterations = ast.persons.length * 4 + 8;
   for (let iter = 0; iter < maxIterations; iter++) {
     let changed = false;
@@ -109,7 +113,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       if (union.partners.length === 2) {
         const g = Math.max(generation.get(union.partners[0])!, generation.get(union.partners[1])!);
         for (const partner of union.partners) {
-          if (generation.get(partner)! < g) {
+          if (!pinned.has(partner) && generation.get(partner)! < g) {
             generation.set(partner, g);
             changed = true;
           }
@@ -118,7 +122,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     }
     for (const [child, parents] of parentsOf) {
       const g = Math.max(...parents.map((p) => generation.get(p)!)) + 1;
-      if (generation.get(child)! < g) {
+      if (!pinned.has(child) && generation.get(child)! < g) {
         generation.set(child, g);
         changed = true;
       }
@@ -130,7 +134,8 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   for (const union of ast.unions) {
     if (
       union.partners.length === 2 &&
-      generation.get(union.partners[0]) !== generation.get(union.partners[1])
+      generation.get(union.partners[0]) !== generation.get(union.partners[1]) &&
+      !union.partners.some((p) => pinned.has(p))
     ) {
       diagnostics.push({
         severity: "warning",
@@ -142,12 +147,40 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       });
     }
   }
+  for (const [child, parents] of parentsOf) {
+    const parentGen = Math.max(...parents.map((p) => generation.get(p)!));
+    if (
+      generation.get(child)! <= parentGen &&
+      !pinned.has(child) &&
+      !parents.some((p) => pinned.has(p))
+    ) {
+      diagnostics.push({
+        severity: "warning",
+        code: "W001",
+        message: `子の世代が親と食い違います: ${child}`,
+        line: personById.get(child)?.line ?? 1,
+        column: 1,
+        endColumn: 2,
+      });
+    }
+  }
 
   // Generation rows: each row is as tall as its tallest node.
   const genHeight = new Map<number, number>();
   for (const person of ast.persons) {
     const gen = generation.get(person.id)!;
     genHeight.set(gen, Math.max(genHeight.get(gen) ?? 0, mainExtentOf(person.id)));
+  }
+  const maxGen = Math.max(...generation.values());
+  const emptyRowHeight = vertical
+    ? writing === "vertical"
+      ? 96
+      : 64
+    : writing === "vertical"
+      ? 64
+      : 168;
+  for (let gen = 0; gen <= maxGen; gen++) {
+    if (!genHeight.has(gen)) genHeight.set(gen, emptyRowHeight);
   }
   const genCentre = new Map<number, number>();
   const genTop = new Map<number, number>();
@@ -397,6 +430,18 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   const edges: LayoutEdge[] = [];
   const junction = (unionIndex: number) => {
     const union = ast.unions[unionIndex];
+    if (union.partners.length === 2 && mainOf(union.partners[0]) !== mainOf(union.partners[1])) {
+      // Elbow partner line: drop the child trunk from the horizontal
+      // segment on the children's side, not from the vertical segment
+      // (where it would overlap the marriage line).
+      const [a, b] = union.partners;
+      const lower = mainOf(a) > mainOf(b) ? a : b;
+      const midCross = (cross.get(a)! + cross.get(b)!) / 2;
+      return {
+        crossPos: (midCross + cross.get(lower)!) / 2,
+        mainPos: mainOf(lower),
+      };
+    }
     const crossPos = union.partners.reduce((s, p) => s + cross.get(p)!, 0) / union.partners.length;
     const mainPos = union.partners.reduce((s, p) => s + mainOf(p), 0) / union.partners.length;
     return { crossPos, mainPos };
@@ -405,12 +450,18 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   ast.unions.forEach((union, unionIndex) => {
     if (union.partners.length !== 2) return;
     const [a, b] = union.partners;
-    edges.push({
-      kind: "partner",
-      unionIndex,
-      style: union.status,
-      points: [toXY(cross.get(a)!, mainOf(a)), toXY(cross.get(b)!, mainOf(b))],
-    });
+    // Partners in different generations (pinned, or a generation
+    // conflict) connect with an orthogonal elbow, not a diagonal.
+    const points =
+      mainOf(a) === mainOf(b)
+        ? [toXY(cross.get(a)!, mainOf(a)), toXY(cross.get(b)!, mainOf(b))]
+        : [
+            toXY(cross.get(a)!, mainOf(a)),
+            toXY((cross.get(a)! + cross.get(b)!) / 2, mainOf(a)),
+            toXY((cross.get(a)! + cross.get(b)!) / 2, mainOf(b)),
+            toXY(cross.get(b)!, mainOf(b)),
+          ];
+    edges.push({ kind: "partner", unionIndex, style: union.status, points });
   });
 
   // Stagger sibling buses within the generation gap so that buses from
@@ -421,7 +472,11 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const byChildGen = new Map<number, number[]>();
     for (const unionIndex of childrenOfUnion.keys()) {
       const children = childrenOfUnion.get(unionIndex)!;
-      const gen = generation.get(children[0])!;
+      // Siblings can sit in different generations (a partner pulls one
+      // deeper). The bus belongs above the shallowest child, otherwise
+      // the trunk overshoots that child and reads as a line to someone
+      // further down.
+      const gen = Math.min(...children.map((child) => generation.get(child)!));
       byChildGen.set(gen, [...(byChildGen.get(gen) ?? []), unionIndex]);
     }
     for (const [gen, unionIndexes] of byChildGen) {

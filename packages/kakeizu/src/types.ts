@@ -51,6 +51,8 @@ export interface Person {
   emphasis?: boolean;
   /** `square` draws a small unlabelled square (name kept for tooltips). */
   shape: PersonShape;
+  /** Pinned generation (0-based). Layout never moves a pinned person. */
+  generation?: number;
   line: number;
 }
 

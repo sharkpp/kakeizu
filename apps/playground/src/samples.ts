@@ -44,12 +44,13 @@ writing vertical
 theme monochrome
 
 # 天皇は emphasis + badge（丸数字）、妃は shape=square で無名の小四角
+# 欽明は generation=0 で最上段に固定（妃は蘇我稲目の子なので1段下）
 person iname      name="蘇我稲目" reading="そがのいなめ" gender=male
 person umako      name="馬子" reading="うまこ" gender=male
 person kitashihime name="蘇我堅塩媛" gender=female shape=square
 person oane       name="蘇我小姉君" gender=female shape=square
 person ishihime   name="石姫" gender=female shape=square
-person kinmei     name="欽明" reading="きんめい" gender=male emphasis=true badge="①"
+person kinmei     name="欽明" reading="きんめい" gender=male emphasis=true badge="①" generation=0
 person bidatsu    name="敏達" reading="びだつ" gender=male emphasis=true badge="②"
 person yomei      name="用明" reading="ようめい" gender=male emphasis=true badge="③"
 person sushun     name="崇峻" reading="すしゅん" gender=male emphasis=true badge="④"
