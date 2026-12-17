@@ -190,4 +190,100 @@ child son of founder + wife order=1
 child daughter of founder + wife order=2
 `,
   },
+  {
+    id: "couple-three-children",
+    label: "夫婦と子供三人",
+    source: `kakeizu 1
+title "夫婦と子供三人"
+
+person father name="父" gender=male birth=1980
+person mother name="母" gender=female birth=1982
+person first name="長男" gender=male birth=2010
+person second name="長女" gender=female birth=2013
+person third name="次男" gender=male birth=2016
+
+union father + mother status=married since=2008
+child first of father + mother order=1
+child second of father + mother order=2
+child third of father + mother order=3
+`,
+  },
+  {
+    id: "de-facto-marriage",
+    label: "事実婚と子供二人",
+    source: `kakeizu 1
+title "事実婚と子供二人"
+notation japanese
+legend show
+
+person partner_a name="パートナーA" gender=male birth=1985
+person partner_b name="パートナーB" gender=female birth=1987
+person first name="長女" gender=female birth=2015
+person second name="長男" gender=male birth=2018
+
+# 事実婚は status=partner（日本式表記では一重線）
+union partner_a + partner_b status=partner since=2013
+child first of partner_a + partner_b order=1
+child second of partner_a + partner_b order=2
+`,
+  },
+  {
+    id: "adopted-and-biological",
+    label: "夫婦と養子と実子",
+    source: `kakeizu 1
+title "夫婦と養子と実子"
+notation japanese
+legend show
+
+person father name="父" gender=male birth=1978
+person mother name="母" gender=female birth=1980
+person adopted name="養子" gender=female birth=2012 note="養子"
+person biological name="実子" gender=male birth=2015 note="実子"
+
+union father + mother status=married since=2005
+# 養子は二重線、実子は一重線（日本式表記）
+child adopted of father + mother relation=adopted order=1
+child biological of father + mother relation=biological order=2
+`,
+  },
+  {
+    id: "maternal-half-siblings",
+    label: "異父兄弟",
+    source: `kakeizu 1
+title "異父兄弟"
+notation japanese
+legend show
+
+person father_a name="父A" gender=male birth=1975
+person mother name="母" gender=female birth=1978
+person father_b name="父B" gender=male birth=1980
+person elder name="兄" gender=male birth=2005 note="父Aとの子"
+person younger name="弟" gender=male birth=2012 note="父Bとの子"
+
+union first: father_a + mother status=divorced since=2003 until=2008
+union second: mother + father_b status=married since=2010
+child elder of first
+child younger of second
+`,
+  },
+  {
+    id: "paternal-half-siblings",
+    label: "異母兄弟",
+    source: `kakeizu 1
+title "異母兄弟"
+notation japanese
+legend show
+
+person mother_a name="母A" gender=female birth=1978
+person father name="父" gender=male birth=1975
+person mother_b name="母B" gender=female birth=1982
+person elder name="姉" gender=female birth=2005 note="母Aとの子"
+person younger name="妹" gender=female birth=2013 note="母Bとの子"
+
+union first: father + mother_a status=divorced since=2003 until=2009
+union second: father + mother_b status=married since=2011
+child elder of first
+child younger of second
+`,
+  },
 ];

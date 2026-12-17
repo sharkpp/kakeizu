@@ -1,6 +1,6 @@
 {
   "name": "@kakeizu/playground",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "private": true,
   "description": "Kakeizu Playground — 家系図記述言語のプレイグランド",
   "license": "MIT",
