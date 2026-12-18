@@ -676,7 +676,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
   const edges: LayoutEdge[] = [];
   const junction = (unionIndex: number) => {
     const union = ast.unions[unionIndex];
-    if (union.partners.length === 2 && mainOf(union.partners[0]) !== mainOf(union.partners[1])) {
+    if (union.partners.length === 2 && mainOf(union.partners[0]!) !== mainOf(union.partners[1]!)) {
       // Partners in different generations: the marriage line is
       // horizontal at the lower partner's row (the upper partner's
       // box stretches down to it), and the child trunk drops from
@@ -692,13 +692,50 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     return { crossPos, mainPos };
   };
 
+  // Marriage lines that would overlap (e.g. two wives on the same
+  // side of one husband, both lines at his row) get separate lanes.
+  const partnerLaneOffset = new Map<number, number>();
+  {
+    const byPersonMain = new Map<string, number[]>();
+    ast.unions.forEach((union, unionIndex) => {
+      if (union.partners.length !== 2) return;
+      const lowerMain = Math.max(mainOf(union.partners[0]!), mainOf(union.partners[1]!));
+      for (const partner of union.partners) {
+        const key = `${partner}|${lowerMain}`;
+        byPersonMain.set(key, [...(byPersonMain.get(key) ?? []), unionIndex]);
+      }
+    });
+    const rangeOf = (unionIndex: number) => {
+      const [a, b] = ast.unions[unionIndex].partners;
+      return [
+        Math.min(cross.get(a)!, cross.get(b)!),
+        Math.max(cross.get(a)!, cross.get(b)!),
+      ] as const;
+    };
+    for (const unionIndexes of byPersonMain.values()) {
+      if (unionIndexes.length < 2) continue;
+      const overlapping = unionIndexes.filter((u, i) =>
+        unionIndexes.some((v, j) => {
+          if (i === j) return false;
+          const [a1, a2] = rangeOf(u);
+          const [b1, b2] = rangeOf(v);
+          return Math.min(a2, b2) - Math.max(a1, b1) > 4;
+        }),
+      );
+      overlapping.forEach((unionIndex, i) => {
+        if (!partnerLaneOffset.has(unionIndex)) {
+          partnerLaneOffset.set(unionIndex, (i - (overlapping.length - 1) / 2) * 16);
+        }
+      });
+    }
+  }
   ast.unions.forEach((union, unionIndex) => {
     if (union.partners.length !== 2) return;
     const [a, b] = union.partners;
     // Marriage lines are horizontal. Partners in different
     // generations connect at the lower partner's row, where the
     // upper partner's stretched box reaches.
-    const lowerMain = Math.max(mainOf(a), mainOf(b));
+    const lowerMain = Math.max(mainOf(a), mainOf(b)) + (partnerLaneOffset.get(unionIndex) ?? 0);
     const points = [toXY(cross.get(a)!, lowerMain), toXY(cross.get(b)!, lowerMain)];
     edges.push({ kind: "partner", unionIndex, style: union.status, points });
   });
@@ -755,7 +792,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const j = junction(unionIndex);
     let trunkCross = j.crossPos;
     const elbow =
-      union.partners.length === 2 && mainOf(union.partners[0]) !== mainOf(union.partners[1]);
+      union.partners.length === 2 && mainOf(union.partners[0]!) !== mainOf(union.partners[1]!);
     const span = elbow
       ? union.partners.map((partner) => cross.get(partner)!)
       : union.partners.flatMap((partner) => [
