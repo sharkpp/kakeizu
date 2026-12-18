@@ -725,3 +725,23 @@ child c of f + m order=3
     expect(cx("vertical", "b")).toBeGreaterThan(cx("vertical", "c"));
   });
 });
+
+describe("crossing minimisation", () => {
+  it("uncrosses children declared in the opposite order to their parents", () => {
+    const src = `kakeizu 1
+person a1 name="A父"
+person a2 name="A母"
+person b1 name="B父"
+person b2 name="B母"
+person bc name="B子"
+person ac name="A子"
+union a1 + a2
+union b1 + b2
+child ac of a1 + a2
+child bc of b1 + b2
+`;
+    const nodes = renderKakeizu(src).layout!.nodes;
+    const cx = (id: string) => nodes.find((n) => n.person.id === id)!.cx;
+    expect(cx("ac")).toBeLessThan(cx("bc"));
+  });
+});

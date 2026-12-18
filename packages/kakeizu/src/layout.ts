@@ -403,201 +403,744 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       const placed = union.partners.filter((p) => cross.has(p));
       return placed.reduce((s, p) => s + cross.get(p)!, 0) / placed.length;
     };
-    for (let iter = 0; iter < 30; iter++) {
-      for (const [unionIndex, children] of childrenOfUnion) {
-        const union = ast.unions[unionIndex];
-        if (!union.partners.some((p) => inComponent.has(p))) continue;
-        const childCentre = children.reduce((s, ch) => s + cross.get(ch)!, 0) / children.length;
-        const delta = (childCentre - unionCentre(unionIndex)) * 0.5;
-        const partnerBlocks = new Set(
-          union.partners.filter((p) => inComponent.has(p)).map((p) => blockOf.get(p)!),
-        );
-        for (const block of partnerBlocks) shiftBlock(block, delta);
-      }
-      for (const [unionIndex, children] of childrenOfUnion) {
-        const union = ast.unions[unionIndex];
-        if (!union.partners.some((p) => inComponent.has(p))) continue;
-        const childCentre = children.reduce((s, ch) => s + cross.get(ch)!, 0) / children.length;
-        const delta = (unionCentre(unionIndex) - childCentre) * 0.5;
-        const childBlocks = new Set(children.map((ch) => blockOf.get(ch)!));
-        for (const block of childBlocks) shiftBlock(block, delta);
-      }
-      // Partners pull toward each other, so a spouse is not stranded
-      // far from the person they connect to (e.g. several wives of one
-      // husband). Spacing enforcement keeps blocks from overlapping.
-      for (const union of ast.unions) {
-        if (union.partners.length !== 2) continue;
-        const [a, b] = union.partners;
-        if (!inComponent.has(a) || !inComponent.has(b)) continue;
-        const blockA = blockOf.get(a)!;
-        const blockB = blockOf.get(b)!;
-        if (blockA === blockB) continue;
-        const gap = cross.get(b)! - cross.get(a)!;
-        const ideal = crossExtentOf(a) / 2 + PARTNER_GAP + crossExtentOf(b) / 2;
-        if (Math.abs(gap) > ideal) {
-          const pull = ((Math.abs(gap) - ideal) / 2) * 0.55 * Math.sign(gap);
-          shiftBlock(blockA, pull);
-          shiftBlock(blockB, -pull);
+    const relax = (iterations: number) => {
+      for (let iter = 0; iter < iterations; iter++) {
+        for (const [unionIndex, children] of childrenOfUnion) {
+          const union = ast.unions[unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const childCentre = children.reduce((s, ch) => s + cross.get(ch)!, 0) / children.length;
+          const delta = (childCentre - unionCentre(unionIndex)) * 0.5;
+          const partnerBlocks = new Set(
+            union.partners.filter((p) => inComponent.has(p)).map((p) => blockOf.get(p)!),
+          );
+          for (const block of partnerBlocks) shiftBlock(block, delta);
         }
-      }
-      // A single child aligns under the union centre, so the drop is
-      // one straight vertical line.
-      for (const [unionIndex, children] of childrenOfUnion) {
-        if (children.length !== 1) continue;
-        const union = ast.unions[unionIndex];
-        if (!union.partners.some((p) => inComponent.has(p))) continue;
-        const child = children[0];
-        const delta = unionCentre(unionIndex) - cross.get(child)!;
-        if (Math.abs(delta) < 1) continue;
-        shiftBlock(blockOf.get(child)!, delta * 1.0);
-        const partnerBlocks = new Set(
-          union.partners.filter((p) => inComponent.has(p)).map((p) => blockOf.get(p)!),
-        );
-        for (const block of partnerBlocks) shiftBlock(block, -delta * 0.5);
-      }
-      for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
-    }
-
-    // Straighten: compactness is not a goal. Shift whole blocks so
-    // lines run straight instead of bending around and coming back.
-    for (let pass = 0; pass < 8; pass++) {
-      // A single child sits exactly under the union centre.
-      for (const [unionIndex, children] of childrenOfUnion) {
-        if (children.length !== 1) continue;
-        const union = ast.unions[unionIndex];
-        if (!union.partners.some((p) => inComponent.has(p))) continue;
-        const child = children[0];
-        const delta = unionCentre(unionIndex) - cross.get(child)!;
-        if (Math.abs(delta) > 0.5) shiftBlock(blockOf.get(child)!, delta);
-      }
-      // A vertical trunk must not pass through a person standing in
-      // between: shift that person's whole block aside to clear a
-      // straight channel.
-      for (const [unionIndex, children] of childrenOfUnion) {
-        const union = ast.unions[unionIndex];
-        if (!union.partners.some((p) => inComponent.has(p))) continue;
-        const partnerGens = union.partners.map((p) => generation.get(p)!);
-        const fromGen = Math.min(...partnerGens);
-        const own = new Set([...union.partners, ...children]);
-        for (const child of children) {
-          // A single child's trunk snaps to the child, so that is the
-          // channel to clear; otherwise the trunk is at the centre.
-          const trunkCross = children.length === 1 ? cross.get(child)! : unionCentre(unionIndex);
-          const childGen = generation.get(child)!;
-          for (const id of inComponent) {
-            if (own.has(id)) continue;
-            const gen = generation.get(id)!;
-            if (gen < fromGen || gen >= childGen) continue;
-            const centre = cross.get(id)!;
-            const half = crossExtentOf(id) / 2;
-            if (trunkCross <= centre - half + 2 || trunkCross >= centre + half - 2) {
-              continue;
-            }
-            const shiftRight = trunkCross + 16 - (centre - half);
-            const shiftLeft = trunkCross - 16 - (centre + half);
-            // Shift toward the side with room, so spacing enforcement
-            // does not push the block straight back.
-            const row = blocksByGen.get(gen)!;
-            const block = blockOf.get(id)!;
-            const index = row.indexOf(block);
-            const slack = (other: Block | undefined) =>
-              other === undefined
-                ? Number.POSITIVE_INFINITY
-                : Math.abs(blockCentre(other) - blockCentre(block)) -
-                  (block.halfExtent + crossGap + other.halfExtent);
-            const slackLeft = slack(row[index - 1]);
-            const slackRight = slack(row[index + 1]);
-            const canLeft = Math.abs(shiftLeft) <= slackLeft;
-            const canRight = shiftRight <= slackRight;
-            const shift =
-              canLeft && canRight
-                ? Math.abs(shiftRight) <= Math.abs(shiftLeft)
-                  ? shiftRight
-                  : shiftLeft
-                : canRight
-                  ? shiftRight
-                  : canLeft
-                    ? shiftLeft
-                    : slackRight >= slackLeft
-                      ? shiftRight
-                      : shiftLeft;
-            shiftBlock(block, shift);
+        for (const [unionIndex, children] of childrenOfUnion) {
+          const union = ast.unions[unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const childCentre = children.reduce((s, ch) => s + cross.get(ch)!, 0) / children.length;
+          const delta = (unionCentre(unionIndex) - childCentre) * 0.5;
+          const childBlocks = new Set(children.map((ch) => blockOf.get(ch)!));
+          for (const block of childBlocks) shiftBlock(block, delta);
+        }
+        // Partners pull toward each other, so a spouse is not stranded
+        // far from the person they connect to (e.g. several wives of one
+        // husband). Spacing enforcement keeps blocks from overlapping.
+        for (const union of ast.unions) {
+          if (union.partners.length !== 2) continue;
+          const [a, b] = union.partners;
+          if (!inComponent.has(a) || !inComponent.has(b)) continue;
+          const blockA = blockOf.get(a)!;
+          const blockB = blockOf.get(b)!;
+          if (blockA === blockB) continue;
+          const gap = cross.get(b)! - cross.get(a)!;
+          const ideal = crossExtentOf(a) / 2 + PARTNER_GAP + crossExtentOf(b) / 2;
+          if (Math.abs(gap) > ideal) {
+            const pull = ((Math.abs(gap) - ideal) / 2) * 0.55 * Math.sign(gap);
+            shiftBlock(blockA, pull);
+            shiftBlock(blockB, -pull);
           }
         }
-      }
-      // Marriage lines are horizontal: nobody stands between the
-      // partners in the lower partner's generation (the upper
-      // partner's box stretches down to that row). Shift whole blocks
-      // out of the interval instead of bending the line.
-      for (const union of ast.unions) {
-        if (union.partners.length !== 2) continue;
-        const [a, b] = union.partners;
-        if (!inComponent.has(a) || !inComponent.has(b)) continue;
-        if (generation.get(a) === generation.get(b)) continue;
-        const lower = generation.get(a)! > generation.get(b)! ? a : b;
-        const upper = lower === a ? b : a;
-        const intervalMin = Math.min(cross.get(a!)!, cross.get(b!)!);
-        const intervalMax = Math.max(cross.get(a!)!, cross.get(b!)!);
-        const upperHalf = crossExtentOf(upper) / 2;
-        for (const id of inComponent) {
-          if (id === a || id === b) continue;
-          if (generation.get(id) !== generation.get(lower)) continue;
-          const centre = cross.get(id)!;
-          const half = crossExtentOf(id) / 2;
-          const inInterval = centre + half > intervalMin + 2 && centre - half < intervalMax - 2;
-          const hitsUpperBox =
-            centre + half > cross.get(upper)! - upperHalf &&
-            centre - half < cross.get(upper)! + upperHalf;
-          if (!inInterval && !hitsUpperBox) continue;
-          const leftTarget = Math.min(intervalMin, cross.get(upper)! - upperHalf) - half - 16;
-          const rightTarget = Math.max(intervalMax, cross.get(upper)! + upperHalf) + half + 16;
-          // Swap to the side matching declaration order relative to
-          // the lower partner, so siblings keep their order instead
-          // of lines wrapping around the long way.
-          const shift =
-            declIndex.get(id)! < declIndex.get(lower)! ? leftTarget - centre : rightTarget - centre;
-          shiftBlock(blockOf.get(id)!, shift);
+        // A single child aligns under the union centre, so the drop is
+        // one straight vertical line.
+        for (const [unionIndex, children] of childrenOfUnion) {
+          if (children.length !== 1) continue;
+          const union = ast.unions[unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const child = children[0];
+          const delta = unionCentre(unionIndex) - cross.get(child)!;
+          if (Math.abs(delta) < 1) continue;
+          shiftBlock(blockOf.get(child)!, delta * 1.0);
+          const partnerBlocks = new Set(
+            union.partners.filter((p) => inComponent.has(p)).map((p) => blockOf.get(p)!),
+          );
+          for (const block of partnerBlocks) shiftBlock(block, -delta * 0.5);
         }
+        for (const gen of generations) enforceSpacing(blocksByGen.get(gen)!);
       }
-      for (const gen of generations) {
-        const row = blocksByGen.get(gen)!;
-        row.sort((x, y) => blockCentre(x) - blockCentre(y));
-        enforceSpacing(row);
-      }
-    }
+    };
+    relax(30);
 
-    // Sibling order direction is fixed by the writing mode: vertical
-    // writing reads right-to-left, so the eldest sibling is rightmost;
-    // horizontal writing reads left-to-right, eldest leftmost. The
-    // barycentre sweeps do not guarantee this, so repair inversions by
-    // swapping whole blocks.
     const eldestFirstSign = writing === "vertical" ? -1 : 1;
-    for (let pass = 0; pass < 12; pass++) {
-      let swapped = false;
-      for (const children of childrenOfUnion.values()) {
-        const sibs = children.filter((c) => inComponent.has(c));
-        for (let i = 1; i < sibs.length; i++) {
-          const elder = sibs[i - 1];
-          const younger = sibs[i];
-          if (generation.get(elder) !== generation.get(younger)) continue;
-          const diff = (cross.get(younger)! - cross.get(elder)!) * eldestFirstSign;
-          if (diff > 0) continue;
-          const blockElder = blockOf.get(elder)!;
-          const blockYounger = blockOf.get(younger)!;
-          if (blockElder === blockYounger) continue;
-          const delta = blockCentre(blockYounger) - blockCentre(blockElder);
-          shiftBlock(blockElder, delta);
-          shiftBlock(blockYounger, -delta);
-          swapped = true;
+    const straighten = () => {
+      // Straighten: compactness is not a goal. Shift whole blocks so
+      // lines run straight instead of bending around and coming back.
+      for (let pass = 0; pass < 8; pass++) {
+        // A single child sits exactly under the union centre.
+        for (const [unionIndex, children] of childrenOfUnion) {
+          if (children.length !== 1) continue;
+          const union = ast.unions[unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const child = children[0];
+          const delta = unionCentre(unionIndex) - cross.get(child)!;
+          if (Math.abs(delta) > 0.5) shiftBlock(blockOf.get(child)!, delta);
         }
+        // A vertical trunk must not pass through a person standing in
+        // between: shift that person's whole block aside to clear a
+        // straight channel.
+        for (const [unionIndex, children] of childrenOfUnion) {
+          const union = ast.unions[unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const partnerGens = union.partners.map((p) => generation.get(p)!);
+          const fromGen = Math.min(...partnerGens);
+          const own = new Set([...union.partners, ...children]);
+          for (const child of children) {
+            // A single child's trunk snaps to the child, so that is the
+            // channel to clear; otherwise the trunk is at the centre.
+            const trunkCross = children.length === 1 ? cross.get(child)! : unionCentre(unionIndex);
+            const childGen = generation.get(child)!;
+            for (const id of inComponent) {
+              if (own.has(id)) continue;
+              const gen = generation.get(id)!;
+              if (gen < fromGen || gen >= childGen) continue;
+              const centre = cross.get(id)!;
+              const half = crossExtentOf(id) / 2;
+              if (trunkCross <= centre - half + 2 || trunkCross >= centre + half - 2) {
+                continue;
+              }
+              const shiftRight = trunkCross + 16 - (centre - half);
+              const shiftLeft = trunkCross - 16 - (centre + half);
+              // Shift toward the side with room, so spacing enforcement
+              // does not push the block straight back.
+              const row = blocksByGen.get(gen)!;
+              const block = blockOf.get(id)!;
+              const index = row.indexOf(block);
+              const slack = (other: Block | undefined) =>
+                other === undefined
+                  ? Number.POSITIVE_INFINITY
+                  : Math.abs(blockCentre(other) - blockCentre(block)) -
+                    (block.halfExtent + crossGap + other.halfExtent);
+              const slackLeft = slack(row[index - 1]);
+              const slackRight = slack(row[index + 1]);
+              const canLeft = Math.abs(shiftLeft) <= slackLeft;
+              const canRight = shiftRight <= slackRight;
+              const shift =
+                canLeft && canRight
+                  ? Math.abs(shiftRight) <= Math.abs(shiftLeft)
+                    ? shiftRight
+                    : shiftLeft
+                  : canRight
+                    ? shiftRight
+                    : canLeft
+                      ? shiftLeft
+                      : slackRight >= slackLeft
+                        ? shiftRight
+                        : shiftLeft;
+              shiftBlock(block, shift);
+            }
+          }
+        }
+        // Marriage lines are horizontal: nobody stands between the
+        // partners in the lower partner's generation (the upper
+        // partner's box stretches down to that row). Shift whole blocks
+        // out of the interval instead of bending the line.
+        for (const union of ast.unions) {
+          if (union.partners.length !== 2) continue;
+          const [a, b] = union.partners;
+          if (!inComponent.has(a) || !inComponent.has(b)) continue;
+          if (generation.get(a) === generation.get(b)) continue;
+          const lower = generation.get(a)! > generation.get(b)! ? a : b;
+          const upper = lower === a ? b : a;
+          const intervalMin = Math.min(cross.get(a!)!, cross.get(b!)!);
+          const intervalMax = Math.max(cross.get(a!)!, cross.get(b!)!);
+          const upperHalf = crossExtentOf(upper) / 2;
+          for (const id of inComponent) {
+            if (id === a || id === b) continue;
+            if (generation.get(id) !== generation.get(lower)) continue;
+            const centre = cross.get(id)!;
+            const half = crossExtentOf(id) / 2;
+            const inInterval = centre + half > intervalMin + 2 && centre - half < intervalMax - 2;
+            const hitsUpperBox =
+              centre + half > cross.get(upper)! - upperHalf &&
+              centre - half < cross.get(upper)! + upperHalf;
+            if (!inInterval && !hitsUpperBox) continue;
+            const leftTarget = Math.min(intervalMin, cross.get(upper)! - upperHalf) - half - 16;
+            const rightTarget = Math.max(intervalMax, cross.get(upper)! + upperHalf) + half + 16;
+            // Swap to the side matching declaration order relative to
+            // the lower partner, so siblings keep their order instead
+            // of lines wrapping around the long way.
+            const shift =
+              declIndex.get(id)! < declIndex.get(lower)!
+                ? leftTarget - centre
+                : rightTarget - centre;
+            shiftBlock(blockOf.get(id)!, shift);
+          }
+        }
+        for (const gen of generations) {
+          const row = blocksByGen.get(gen)!;
+          row.sort((x, y) => blockCentre(x) - blockCentre(y));
+          enforceSpacing(row);
+        }
+      }
+    };
+    const repairSiblingOrder = () => {
+      // Sibling order direction is fixed by the writing mode: vertical
+      // writing reads right-to-left, so the eldest sibling is rightmost;
+      // horizontal writing reads left-to-right, eldest leftmost. The
+      // barycentre sweeps do not guarantee this, so repair inversions by
+      // swapping whole blocks.
+      for (let pass = 0; pass < 12; pass++) {
+        let swapped = false;
+        for (const children of childrenOfUnion.values()) {
+          const sibs = children.filter((c) => inComponent.has(c));
+          for (let i = 1; i < sibs.length; i++) {
+            const elder = sibs[i - 1];
+            const younger = sibs[i];
+            if (generation.get(elder) !== generation.get(younger)) continue;
+            const diff = (cross.get(younger)! - cross.get(elder)!) * eldestFirstSign;
+            if (diff > 0) continue;
+            const blockElder = blockOf.get(elder)!;
+            const blockYounger = blockOf.get(younger)!;
+            if (blockElder === blockYounger) continue;
+            const delta = cross.get(younger)! - cross.get(elder)!;
+            shiftBlock(blockElder, delta);
+            shiftBlock(blockYounger, -delta);
+            swapped = true;
+          }
+        }
+        for (const gen of generations) {
+          const row = blocksByGen.get(gen)!;
+          row.sort((x, y) => blockCentre(x) - blockCentre(y));
+          enforceSpacing(row);
+        }
+        if (!swapped) break;
+      }
+    };
+    // Minimise line crossings (hops) and detours by local search:
+    // try swapping every pair of blocks within a generation row and
+    // keep the swap when the total cost drops. Cost counts crossings
+    // between different unions' lines first, then lines passing
+    // through a person's box, then total line length and bends.
+    // Sibling order direction is a hard constraint.
+    const optimizeLayout = (): number => {
+      interface Seg {
+        union: number;
+        c1: number;
+        m1: number;
+        c2: number;
+        m2: number;
+        own: Set<string>;
+      }
+      const buildSegments = (): Seg[] => {
+        // Mirror the final edge construction (bus staggering, trunk
+        // snapping, marriage lanes, auxiliary entry offset and the
+        // detour around boxes) in cross/main coordinates, so the cost
+        // matches the drawn result.
+        const mainOfId = (id: string) => genCentre.get(generation.get(id)!)!;
+        const junctionOf = (unionIndex: number) => {
+          const union = ast.unions[unionIndex];
+          const partners = union.partners.filter((p) => inComponent.has(p));
+          return {
+            crossPos: partners.reduce((sum, p) => sum + cross.get(p)!, 0) / partners.length,
+            mainPos: Math.max(...partners.map(mainOfId)),
+          };
+        };
+        const busMainByUnion = new Map<number, number>();
+        {
+          const byChildGen = new Map<number, number[]>();
+          for (const unionIndex of childrenOfUnion.keys()) {
+            const children = childrenOfUnion.get(unionIndex)!;
+            if (!children.some((c) => inComponent.has(c))) continue;
+            const gen = Math.min(...children.map((c) => generation.get(c)!));
+            byChildGen.set(gen, [...(byChildGen.get(gen) ?? []), unionIndex]);
+          }
+          for (const [gen, unionIndexes] of byChildGen) {
+            const ranges = unionIndexes.map((unionIndex) => {
+              const j = junctionOf(unionIndex);
+              const childCrosses = childrenOfUnion
+                .get(unionIndex)!
+                .map((c) => cross.get(c) ?? j.crossPos);
+              return {
+                unionIndex,
+                min: Math.min(j.crossPos, ...childCrosses),
+                max: Math.max(j.crossPos, ...childCrosses),
+              };
+            });
+            ranges.sort((a, b) => a.min - b.min);
+            const levelEnds: number[] = [];
+            for (const range of ranges) {
+              let level = levelEnds.findIndex((end) => end < range.min - 4);
+              if (level === -1) {
+                level = levelEnds.length;
+                levelEnds.push(range.max);
+              } else {
+                levelEnds[level] = range.max;
+              }
+              const levels = Math.max(1, Math.floor(generationGap / 16));
+              busMainByUnion.set(
+                range.unionIndex,
+                genTop.get(gen)! - generationGap + 14 + (level % levels) * 16,
+              );
+            }
+          }
+        }
+        const trunkByUnion = new Map<number, number>();
+        for (const [unionIndex, children] of childrenOfUnion) {
+          const union = ast.unions[unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const j = junctionOf(unionIndex);
+          let trunk = j.crossPos;
+          if (children.length === 1) {
+            const childCross = cross.get(children[0])!;
+            const partnerCrosses = union.partners
+              .filter((p) => inComponent.has(p))
+              .map((p) => cross.get(p)!);
+            const lo = Math.min(...partnerCrosses);
+            const hi = Math.max(...partnerCrosses);
+            if (childCross >= lo - 56 && childCross <= hi + 56) {
+              trunk = Math.max(lo, Math.min(hi, childCross));
+            }
+          } else {
+            let nearest: number | null = null;
+            for (const child of children) {
+              const childCross = cross.get(child)!;
+              if (
+                Math.abs(childCross - trunk) <= 20 &&
+                (nearest === null || Math.abs(childCross - trunk) < Math.abs(nearest - trunk))
+              ) {
+                nearest = childCross;
+              }
+            }
+            if (nearest !== null) trunk = nearest;
+          }
+          trunkByUnion.set(unionIndex, trunk);
+        }
+        const laneOffset = new Map<number, number>();
+        {
+          const byPersonMain = new Map<string, number[]>();
+          ast.unions.forEach((union, unionIndex) => {
+            if (union.partners.length !== 2) return;
+            const [a, b] = union.partners;
+            if (!inComponent.has(a) || !inComponent.has(b)) return;
+            const lowerMain = Math.max(mainOfId(a), mainOfId(b));
+            for (const partner of union.partners) {
+              const key = `${partner}|${lowerMain}`;
+              byPersonMain.set(key, [...(byPersonMain.get(key) ?? []), unionIndex]);
+            }
+          });
+          const rangeOf = (unionIndex: number) => {
+            const [a, b] = ast.unions[unionIndex].partners;
+            return [
+              Math.min(cross.get(a!)!, cross.get(b!)!),
+              Math.max(cross.get(a!)!, cross.get(b!)!),
+            ] as const;
+          };
+          for (const unionIndexes of byPersonMain.values()) {
+            if (unionIndexes.length < 2) continue;
+            const overlapping = unionIndexes.filter((u, i) =>
+              unionIndexes.some((v, j) => {
+                if (i === j) return false;
+                const [a1, a2] = rangeOf(u);
+                const [b1, b2] = rangeOf(v);
+                return Math.min(a2, b2) - Math.max(a1, b1) > 4;
+              }),
+            );
+            overlapping.forEach((unionIndex, i) => {
+              if (!laneOffset.has(unionIndex)) {
+                laneOffset.set(unionIndex, (i - (overlapping.length - 1) / 2) * 16);
+              }
+            });
+          }
+        }
+        interface Poly {
+          union: number;
+          pts: { c: number; m: number }[];
+          own: Set<string>;
+        }
+        const polys: Poly[] = [];
+        ast.unions.forEach((union, unionIndex) => {
+          if (union.partners.length !== 2) return;
+          const [a, b] = union.partners;
+          if (!inComponent.has(a) || !inComponent.has(b)) return;
+          const main = Math.max(mainOfId(a), mainOfId(b)) + (laneOffset.get(unionIndex) ?? 0);
+          polys.push({
+            union: unionIndex,
+            pts: [
+              { c: cross.get(a)!, m: main },
+              { c: cross.get(b)!, m: main },
+            ],
+            own: new Set(union.partners),
+          });
+        });
+        const auxCount = new Map<string, number>();
+        const orderedLinks = [
+          ...[...primary.values()].filter((l) => inComponent.has(l.child)),
+          ...ast.children.filter((l) => inComponent.has(l.child) && primary.get(l.child) !== l),
+        ];
+        for (const link of orderedLinks) {
+          const union = ast.unions[link.unionIndex];
+          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          const auxiliary = primary.get(link.child) !== link;
+          const j = junctionOf(link.unionIndex);
+          const trunk = trunkByUnion.get(link.unionIndex) ?? j.crossPos;
+          let childCross = cross.get(link.child)!;
+          if (auxiliary) {
+            const n = auxCount.get(link.child) ?? 0;
+            auxCount.set(link.child, n + 1);
+            const side = trunk < childCross ? -1 : trunk > childCross ? 1 : n % 2 === 0 ? -1 : 1;
+            const maxOffset = Math.max(0, crossExtentOf(link.child) / 2 - 8);
+            childCross += side * Math.min(16 + n * 12, maxOffset);
+          }
+          const busMain =
+            busMainByUnion.get(link.unionIndex) ??
+            genTop.get(generation.get(link.child)!)! - generationGap / 2;
+          const childTop = mainOfId(link.child) - mainExtentOf(link.child) / 2;
+          const pts = [
+            { c: trunk, m: j.mainPos },
+            { c: trunk, m: busMain },
+            { c: childCross, m: busMain },
+            { c: childCross, m: childTop },
+          ].filter((p, i, all) => i === 0 || p.c !== all[i - 1].c || p.m !== all[i - 1].m);
+          polys.push({
+            union: link.unionIndex,
+            pts,
+            own: new Set([...union.partners, link.child]),
+          });
+        }
+        // Detour around boxes in one straight channel, as drawn.
+        const rectOf = (id: string) => {
+          const c = cross.get(id)!;
+          const halfCross = crossExtentOf(id) / 2;
+          const m = mainOfId(id);
+          let mainEnd = m + mainExtentOf(id) / 2;
+          for (const union of ast.unions) {
+            if (union.partners.length !== 2 || !union.partners.includes(id)) continue;
+            const other = union.partners.find((p) => p !== id)!;
+            if (mainOfId(other) > m) mainEnd = Math.max(mainEnd, mainOfId(other) + 20);
+          }
+          return {
+            c1: c - halfCross,
+            c2: c + halfCross,
+            m1: m - mainExtentOf(id) / 2,
+            m2: mainEnd,
+          };
+        };
+        const rects = new Map(component.map((id) => [id, rectOf(id)]));
+        const hits = (
+          a: { c: number; m: number },
+          b: { c: number; m: number },
+          r: { c1: number; c2: number; m1: number; m2: number },
+        ) => {
+          const margin = 2;
+          if (a.c === b.c) {
+            return (
+              a.c > r.c1 + margin &&
+              a.c < r.c2 - margin &&
+              Math.max(Math.min(a.m, b.m), r.m1 + margin) <
+                Math.min(Math.max(a.m, b.m), r.m2 - margin)
+            );
+          }
+          if (a.m === b.m) {
+            return (
+              a.m > r.m1 + margin &&
+              a.m < r.m2 - margin &&
+              Math.max(Math.min(a.c, b.c), r.c1 + margin) <
+                Math.min(Math.max(a.c, b.c), r.c2 - margin)
+            );
+          }
+          return false;
+        };
+        for (const poly of polys) {
+          for (let attempt = 0; attempt < 24; attempt++) {
+            let detoured = false;
+            for (let i = 1; i < poly.pts.length && !detoured; i++) {
+              const a = poly.pts[i - 1];
+              const b = poly.pts[i];
+              const blockers = component
+                .filter((id) => !poly.own.has(id) && hits(a, b, rects.get(id)!))
+                .map((id) => rects.get(id)!);
+              if (blockers.length === 0) continue;
+              const clearance = 10;
+              let detour: { c: number; m: number }[];
+              if (a.c === b.c) {
+                const top = Math.min(a.m, b.m);
+                const bottom = Math.max(a.m, b.m);
+                const leftC = Math.min(...blockers.map((r) => r.c1)) - clearance;
+                const rightC = Math.max(...blockers.map((r) => r.c2)) + clearance;
+                const channelHits = (c: number) =>
+                  component.filter((id) => {
+                    if (poly.own.has(id)) return false;
+                    const r = rects.get(id)!;
+                    return (
+                      c > r.c1 + 2 &&
+                      c < r.c2 - 2 &&
+                      Math.max(top, r.m1 + 2) < Math.min(bottom, r.m2 - 2)
+                    );
+                  }).length;
+                const detourC =
+                  channelHits(leftC) < channelHits(rightC) ||
+                  (channelHits(leftC) === channelHits(rightC) &&
+                    Math.abs(a.c - leftC) <= Math.abs(a.c - rightC))
+                    ? leftC
+                    : rightC;
+                const m1 = Math.max(top, Math.min(...blockers.map((r) => r.m1)) - clearance);
+                const m2 = Math.min(bottom, Math.max(...blockers.map((r) => r.m2)) + clearance);
+                detour =
+                  a.m <= b.m
+                    ? [
+                        { c: a.c, m: m1 },
+                        { c: detourC, m: m1 },
+                        { c: detourC, m: m2 },
+                        { c: a.c, m: m2 },
+                      ]
+                    : [
+                        { c: a.c, m: m2 },
+                        { c: detourC, m: m2 },
+                        { c: detourC, m: m1 },
+                        { c: a.c, m: m1 },
+                      ];
+              } else {
+                const left = Math.min(a.c, b.c);
+                const right = Math.max(a.c, b.c);
+                const topM = Math.min(...blockers.map((r) => r.m1)) - clearance;
+                const bottomM = Math.max(...blockers.map((r) => r.m2)) + clearance;
+                const channelHits = (m: number) =>
+                  component.filter((id) => {
+                    if (poly.own.has(id)) return false;
+                    const r = rects.get(id)!;
+                    return (
+                      m > r.m1 + 2 &&
+                      m < r.m2 - 2 &&
+                      Math.max(left, r.c1 + 2) < Math.min(right, r.c2 - 2)
+                    );
+                  }).length;
+                const detourM =
+                  channelHits(topM) < channelHits(bottomM) ||
+                  (channelHits(topM) === channelHits(bottomM) &&
+                    Math.abs(a.m - topM) <= Math.abs(a.m - bottomM))
+                    ? topM
+                    : bottomM;
+                const c1 = Math.max(left, Math.min(...blockers.map((r) => r.c1)) - clearance);
+                const c2 = Math.min(right, Math.max(...blockers.map((r) => r.c2)) + clearance);
+                detour =
+                  a.c <= b.c
+                    ? [
+                        { c: c1, m: a.m },
+                        { c: c1, m: detourM },
+                        { c: c2, m: detourM },
+                        { c: c2, m: a.m },
+                      ]
+                    : [
+                        { c: c2, m: a.m },
+                        { c: c2, m: detourM },
+                        { c: c1, m: detourM },
+                        { c: c1, m: a.m },
+                      ];
+              }
+              poly.pts.splice(i, 0, ...detour);
+              detoured = true;
+            }
+            if (!detoured) break;
+          }
+          poly.pts = poly.pts.filter(
+            (p, i, all) => i === 0 || p.c !== all[i - 1].c || p.m !== all[i - 1].m,
+          );
+        }
+        const segs: Seg[] = [];
+        lastBends = polys.reduce((sum, poly) => sum + Math.max(0, poly.pts.length - 2), 0);
+        for (const poly of polys) {
+          for (let i = 1; i < poly.pts.length; i++) {
+            segs.push({
+              union: poly.union,
+              c1: poly.pts[i - 1].c,
+              m1: poly.pts[i - 1].m,
+              c2: poly.pts[i].c,
+              m2: poly.pts[i].m,
+              own: poly.own,
+            });
+          }
+        }
+        return segs;
+      };
+      let lastBends = 0;
+      const layoutCost = (): number => {
+        const segs = buildSegments();
+        let crossings = 0;
+        let throughBox = 0;
+        let length = 0;
+        for (const s of segs) length += Math.abs(s.c1 - s.c2) + Math.abs(s.m1 - s.m2);
+        for (let i = 0; i < segs.length; i++) {
+          for (let j = i + 1; j < segs.length; j++) {
+            const s = segs[i];
+            const t = segs[j];
+            if (s.union === t.union) continue;
+            const sVert = s.c1 === s.c2;
+            const tVert = t.c1 === t.c2;
+            if (sVert === tVert) continue;
+            const v = sVert ? s : t;
+            const h = sVert ? t : s;
+            if (
+              v.c1 > Math.min(h.c1, h.c2) + 0.5 &&
+              v.c1 < Math.max(h.c1, h.c2) - 0.5 &&
+              h.m1 > Math.min(v.m1, v.m2) + 0.5 &&
+              h.m1 < Math.max(v.m1, v.m2) - 0.5
+            ) {
+              crossings++;
+            }
+          }
+        }
+        for (const s of segs) {
+          for (const id of component) {
+            if (s.own.has(id)) continue;
+            const c = cross.get(id)!;
+            const halfCross = crossExtentOf(id) / 2;
+            const m = genCentre.get(generation.get(id)!)!;
+            const halfMain = mainExtentOf(id) / 2;
+            if (s.c1 === s.c2) {
+              if (
+                s.c1 > c - halfCross + 2 &&
+                s.c1 < c + halfCross - 2 &&
+                Math.max(Math.min(s.m1, s.m2), m - halfMain) <
+                  Math.min(Math.max(s.m1, s.m2), m + halfMain)
+              ) {
+                throughBox++;
+              }
+            } else if (
+              s.m1 > m - halfMain + 2 &&
+              s.m1 < m + halfMain - 2 &&
+              Math.max(Math.min(s.c1, s.c2), c - halfCross) <
+                Math.min(Math.max(s.c1, s.c2), c + halfCross)
+            ) {
+              throughBox++;
+            }
+          }
+        }
+        const crosses = component.map((id) => cross.get(id)!);
+        const span = Math.max(...crosses) - Math.min(...crosses);
+        // Boxes must not overlap each other (a stretched partner box
+        // can otherwise cover a person in the row below).
+        let boxOverlaps = 0;
+        const rects = component.map((id) => {
+          const c = cross.get(id)!;
+          const m = genCentre.get(generation.get(id)!)!;
+          let mainEnd = m + mainExtentOf(id) / 2;
+          for (const union of ast.unions) {
+            if (union.partners.length !== 2 || !union.partners.includes(id)) continue;
+            const other = union.partners.find((p) => p !== id)!;
+            const otherMain = genCentre.get(generation.get(other)!)!;
+            if (otherMain > m) mainEnd = Math.max(mainEnd, otherMain + 20);
+          }
+          return {
+            c1: c - crossExtentOf(id) / 2,
+            c2: c + crossExtentOf(id) / 2,
+            m1: m - mainExtentOf(id) / 2,
+            m2: mainEnd,
+          };
+        });
+        for (let i = 0; i < rects.length; i++) {
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i];
+            const b = rects[j];
+            if (
+              Math.min(a.c2, b.c2) - Math.max(a.c1, b.c1) > 2 &&
+              Math.min(a.m2, b.m2) - Math.max(a.m1, b.m1) > 2
+            ) {
+              boxOverlaps++;
+            }
+          }
+        }
+        return (
+          crossings * 6000 +
+          throughBox * 8000 +
+          boxOverlaps * 30000 +
+          lastBends * 1000 +
+          length +
+          span * 20
+        );
+      };
+      const siblingOrderOk = (): boolean => {
+        for (const children of childrenOfUnion.values()) {
+          const sibs = children.filter((c) => inComponent.has(c));
+          for (let i = 1; i < sibs.length; i++) {
+            if (generation.get(sibs[i - 1]) !== generation.get(sibs[i])) continue;
+            if ((cross.get(sibs[i])! - cross.get(sibs[i - 1])!) * eldestFirstSign <= 0) {
+              return false;
+            }
+          }
+        }
+        return true;
+      };
+      const snapshot = () => new Map(component.map((id) => [id, cross.get(id)!]));
+      const restore = (snap: Map<string, number>) => {
+        for (const [id, value] of snap) cross.set(id, value);
+      };
+      let bestCost = layoutCost();
+      const tryMove = (apply: () => void, relaxIterations = 3): boolean => {
+        const snap = snapshot();
+        apply();
+        relax(relaxIterations);
+        const cost = siblingOrderOk() ? layoutCost() : Number.POSITIVE_INFINITY;
+        if (cost < bestCost - 1) {
+          bestCost = cost;
+          return true;
+        }
+        restore(snap);
+        return false;
+      };
+      const permutations = <T>(items: T[]): T[][] => {
+        if (items.length <= 1) return [items];
+        const out: T[][] = [];
+        for (let i = 0; i < items.length; i++) {
+          const rest = [...items.slice(0, i), ...items.slice(i + 1)];
+          for (const perm of permutations(rest)) out.push([items[i], ...perm]);
+        }
+        return out;
+      };
+      for (let iter = 0; iter < 12; iter++) {
+        let improved = false;
+        for (const gen of generations) {
+          const row = [...blocksByGen.get(gen)!].sort((x, y) => blockCentre(x) - blockCentre(y));
+          // Pairwise swaps.
+          for (let i = 0; i < row.length; i++) {
+            for (let j = i + 1; j < row.length; j++) {
+              const moved = tryMove(() => {
+                const delta = blockCentre(row[j]) - blockCentre(row[i]);
+                shiftBlock(row[i], delta);
+                shiftBlock(row[j], -delta);
+              });
+              if (moved) improved = true;
+            }
+          }
+          // Reorder the row: every permutation for small rows,
+          // single-block insertions for larger ones.
+          const current = [...blocksByGen.get(gen)!].sort(
+            (x, y) => blockCentre(x) - blockCentre(y),
+          );
+          const orders =
+            current.length <= 7 && component.length <= 80
+              ? permutations(current)
+              : current.flatMap((block, i) =>
+                  current.map((_, j) => {
+                    const order = current.filter((_, k) => k !== i);
+                    order.splice(j, 0, block);
+                    return order;
+                  }),
+                );
+          for (const order of orders) {
+            if (order.every((block, i) => block === current[i])) continue;
+            const moved = tryMove(() => placeSequentially(order), 2);
+            if (moved) improved = true;
+          }
+        }
+        if (!improved) break;
       }
       for (const gen of generations) {
         const row = blocksByGen.get(gen)!;
         row.sort((x, y) => blockCentre(x) - blockCentre(y));
         enforceSpacing(row);
       }
-      if (!swapped) break;
-    }
+      return bestCost;
+    };
+
+    // Straighten, repair sibling order, then minimise crossings and
+    // detours by local search. Person boxes may stretch (a partner
+    // in an earlier generation already stretches to the marriage
+    // line) when that avoids a detour; the cost function accounts
+    // for the stretched box and penalises box overlaps.
+    straighten();
+    repairSiblingOrder();
+    optimizeLayout();
+    repairSiblingOrder();
 
     // Normalise this component and pack it after the previous ones.
     const minCross = Math.min(...component.map((id) => cross.get(id)! - crossExtentOf(id) / 2));
