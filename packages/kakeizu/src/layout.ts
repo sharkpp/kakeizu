@@ -612,7 +612,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     // between different unions' lines first, then lines passing
     // through a person's box, then total line length and bends.
     // Sibling order direction is a hard constraint.
-    const optimizeLayout = (): number => {
+    const optimizeLayout = (maxIterations = 12): { cost: number; crossings: number } => {
       interface Seg {
         union: number;
         c1: number;
@@ -678,19 +678,17 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         for (const [unionIndex, children] of childrenOfUnion) {
           const union = ast.unions[unionIndex];
           if (!union.partners.some((p) => inComponent.has(p))) continue;
-          const j = junctionOf(unionIndex);
-          let trunk = j.crossPos;
-          if (children.length === 1) {
-            const childCross = cross.get(children[0])!;
-            const partnerCrosses = union.partners
-              .filter((p) => inComponent.has(p))
-              .map((p) => cross.get(p)!);
-            const lo = Math.min(...partnerCrosses);
-            const hi = Math.max(...partnerCrosses);
-            if (childCross >= lo - 56 && childCross <= hi + 56) {
-              trunk = Math.max(lo, Math.min(hi, childCross));
-            }
-          } else {
+          // The trunk may drop anywhere along the marriage line, so
+          // put it over the children's centre (clamped to the
+          // partners' span) instead of forcing the union centre.
+          const partnerCrosses = union.partners
+            .filter((p) => inComponent.has(p))
+            .map((p) => cross.get(p)!);
+          const lo = Math.min(...partnerCrosses);
+          const hi = Math.max(...partnerCrosses);
+          const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
+          let trunk = Math.max(lo, Math.min(hi, childCentre));
+          if (children.length > 1) {
             let nearest: number | null = null;
             for (const child of children) {
               const childCross = cross.get(child)!;
@@ -953,6 +951,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         return segs;
       };
       let lastBends = 0;
+      let lastCrossings = 0;
       const layoutCost = (): number => {
         const segs = buildSegments();
         let crossings = 0;
@@ -1039,8 +1038,22 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
             }
           }
         }
+        lastCrossings = crossings;
+        // Parents should sit over their children's centre.
+        let centering = 0;
+        for (const [unionIndex, children] of childrenOfUnion) {
+          const union = ast.unions[unionIndex];
+          const partners = union.partners.filter((p) => inComponent.has(p));
+          if (partners.length === 0) continue;
+          const partnerCentre =
+            partners.reduce((sum, p) => sum + cross.get(p)!, 0) / partners.length;
+          const childCentre =
+            children.reduce((sum, c) => sum + (cross.get(c) ?? partnerCentre), 0) / children.length;
+          centering += Math.abs(partnerCentre - childCentre);
+        }
         return (
           crossings * 6000 +
+          centering * 6 +
           throughBox * 8000 +
           boxOverlaps * 30000 +
           lastBends * 1000 +
@@ -1086,7 +1099,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         }
         return out;
       };
-      for (let iter = 0; iter < 12; iter++) {
+      for (let iter = 0; iter < maxIterations; iter++) {
         let improved = false;
         for (const gen of generations) {
           const row = [...blocksByGen.get(gen)!].sort((x, y) => blockCentre(x) - blockCentre(y));
@@ -1121,6 +1134,30 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
             const moved = tryMove(() => placeSequentially(order), 2);
             if (moved) improved = true;
           }
+          // Continuous shifts: align a block with a relative's
+          // column, or nudge it sideways. This finds arrangements
+          // like the hand-drawn charts, where a parent, child and
+          // grandchild share one straight vertical line.
+          const rowNow = [...blocksByGen.get(gen)!].sort((x, y) => blockCentre(x) - blockCentre(y));
+          for (const block of rowNow) {
+            const deltas = new Set<number>([-160, -80, -40, 40, 80, 160]);
+            for (const member of block.members) {
+              for (const rel of related(member)) {
+                deltas.add(cross.get(rel)! - cross.get(member)!);
+              }
+            }
+            for (const delta of deltas) {
+              if (Math.abs(delta) < 4) continue;
+              const moved = tryMove(() => {
+                shiftBlock(block, delta);
+                const sorted = [...blocksByGen.get(gen)!].sort(
+                  (x, y) => blockCentre(x) - blockCentre(y),
+                );
+                enforceSpacing(sorted);
+              }, 0);
+              if (moved) improved = true;
+            }
+          }
         }
         if (!improved) break;
       }
@@ -1129,18 +1166,105 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         row.sort((x, y) => blockCentre(x) - blockCentre(y));
         enforceSpacing(row);
       }
-      return bestCost;
+      repairSiblingOrder();
+      const cost = layoutCost();
+      return { cost, crossings: lastCrossings };
     };
 
-    // Straighten, repair sibling order, then minimise crossings and
-    // detours by local search. Person boxes may stretch (a partner
-    // in an earlier generation already stretches to the marriage
-    // line) when that avoids a detour; the cost function accounts
-    // for the stretched box and penalises box overlaps.
-    straighten();
-    repairSiblingOrder();
-    optimizeLayout();
-    repairSiblingOrder();
+    // Several layout strategies are tried as candidates and scored
+    // on multiple criteria (crossings, lines through boxes, box
+    // overlaps, bends/detours, line length, width, parent centring);
+    // the best-scoring candidate wins. Strategies differ in their
+    // initial row order: the barycentre result, its mirror image,
+    // declaration order, reverse declaration order, and barycentre
+    // order. Each then goes through straightening, sibling-order
+    // repair and local-search optimisation. Person boxes may
+    // stretch when that avoids a detour; the score accounts for the
+    // stretched box and penalises box overlaps.
+    {
+      const snapshotAll = () => new Map(component.map((id) => [id, cross.get(id)!]));
+      const restoreAll = (snap: Map<string, number>) => {
+        for (const [id, value] of snap) cross.set(id, value);
+      };
+      const runPipeline = (maxIterations = 12): { cost: number; crossings: number } => {
+        straighten();
+        repairSiblingOrder();
+        return optimizeLayout(maxIterations);
+      };
+      const initialSnap = snapshotAll();
+      const base = runPipeline(component.length <= 20 ? 12 : 5);
+      let bestCost = base.cost;
+      let bestSnap = snapshotAll();
+      // With no crossings left, other strategies can only trade
+      // length against centring, so skip them for speed.
+      if (component.length <= 40 && base.crossings > 0) {
+        const declKey = (block: Block) => Math.min(...block.members.map((m) => declIndex.get(m)!));
+        const strategies: { name: string; setup: () => void }[] = [
+          {
+            name: "mirror",
+            setup: () => {
+              restoreAll(bestSnap);
+              const values = component.map((id) => cross.get(id)!);
+              const maxCross = Math.max(...values);
+              const minCross = Math.min(...values);
+              for (const id of component) {
+                cross.set(id, maxCross + minCross - cross.get(id)!);
+              }
+              relax(10);
+            },
+          },
+          {
+            name: "declaration order",
+            setup: () => {
+              for (const gen of generations) {
+                placeSequentially(
+                  [...blocksByGen.get(gen)!].sort((x, y) => declKey(x) - declKey(y)),
+                );
+              }
+              relax(20);
+            },
+          },
+          {
+            name: "reverse declaration order",
+            setup: () => {
+              for (const gen of generations) {
+                placeSequentially(
+                  [...blocksByGen.get(gen)!].sort((x, y) => declKey(y) - declKey(x)),
+                );
+              }
+              relax(20);
+            },
+          },
+          {
+            name: "barycentre order",
+            setup: () => {
+              restoreAll(initialSnap);
+              for (const gen of generations) {
+                const key = (block: Block) => {
+                  const rel = block.members
+                    .flatMap(related)
+                    .filter((r) => generation.get(r) !== gen);
+                  return rel.length > 0
+                    ? rel.reduce((sum, r) => sum + cross.get(r)!, 0) / rel.length
+                    : blockCentre(block);
+                };
+                placeSequentially([...blocksByGen.get(gen)!].sort((x, y) => key(x) - key(y)));
+              }
+              relax(20);
+            },
+          },
+        ];
+        for (const strategy of strategies) {
+          strategy.setup();
+          const { cost } = runPipeline(5);
+          if (cost < bestCost - 1) {
+            bestCost = cost;
+            bestSnap = snapshotAll();
+          }
+        }
+        restoreAll(bestSnap);
+      }
+    }
 
     // Normalise this component and pack it after the previous ones.
     const minCross = Math.min(...component.map((id) => cross.get(id)! - crossExtentOf(id) / 2));
@@ -1342,12 +1466,12 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           cross.get(partner)! - crossExtentOf(partner) / 2,
           cross.get(partner)! + crossExtentOf(partner) / 2,
         ]);
-    if (children.length === 1) {
-      const childCross = cross.get(children[0])!;
-      if (Math.abs(childCross - trunkCross) <= 56) {
-        trunkCross = Math.min(Math.max(childCross, Math.min(...span)), Math.max(...span));
-      }
-    } else {
+    // The trunk may drop anywhere along the marriage line: put it
+    // over the children's centre, clamped to the partners' span,
+    // snapped to a child's drop when close.
+    const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
+    trunkCross = Math.min(Math.max(childCentre, Math.min(...span)), Math.max(...span));
+    if (children.length > 1) {
       let nearest: number | null = null;
       for (const child of children) {
         const childCross = cross.get(child)!;

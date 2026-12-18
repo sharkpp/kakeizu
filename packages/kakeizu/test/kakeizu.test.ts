@@ -255,6 +255,37 @@ child c of a + b relation=adopted
   });
 });
 
+const countCrossings = (layout: NonNullable<ReturnType<typeof renderKakeizu>["layout"]>) => {
+  const segs: { u: number; a: { x: number; y: number }; b: { x: number; y: number } }[] = [];
+  layout.edges.forEach((e) => {
+    for (let i = 1; i < e.points.length; i++) {
+      segs.push({ u: e.unionIndex, a: e.points[i - 1], b: e.points[i] });
+    }
+  });
+  let crossings = 0;
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j < segs.length; j++) {
+      const s = segs[i];
+      const t = segs[j];
+      if (s.u === t.u) continue;
+      const sv = s.a.x === s.b.x;
+      const tv = t.a.x === t.b.x;
+      if (sv === tv) continue;
+      const v = sv ? s : t;
+      const h = sv ? t : s;
+      if (
+        v.a.x > Math.min(h.a.x, h.b.x) + 0.5 &&
+        v.a.x < Math.max(h.a.x, h.b.x) - 0.5 &&
+        h.a.y > Math.min(v.a.y, v.b.y) + 0.5 &&
+        h.a.y < Math.max(v.a.y, v.b.y) - 0.5
+      ) {
+        crossings++;
+      }
+    }
+  }
+  return crossings;
+};
+
 describe("japanese notation", () => {
   const source = `kakeizu 1
 notation japanese
@@ -336,7 +367,7 @@ union a + b status=divorced
     // A grandchild also linked to the grandparents: the auxiliary line
     // drops through the parents' generation and must hop over their
     // marriage line instead of touching it.
-    const { svg, diagnostics } = renderKakeizu(`kakeizu 1
+    const { svg, layout, diagnostics } = renderKakeizu(`kakeizu 1
 notation japanese
 person g1 gender=male
 person g2 gender=female
@@ -351,7 +382,10 @@ child c of g1 + g2 relation=step
 `);
     expect(svg).not.toBeNull();
     expect(diagnostics.some((d) => d.code === "W004")).toBe(true);
-    expect(svg).toContain(" A 7 7 0 0 1 ");
+    // The optimiser may avoid the crossing entirely; when a crossing
+    // remains, it must be drawn with a hop.
+    const arcs = svg!.match(/ A 7 7 0 0 1 /g) ?? [];
+    expect(arcs.length).toBeGreaterThanOrEqual(countCrossings(layout!));
   });
 });
 
@@ -416,7 +450,7 @@ child shotoku of hashihito + yomei
   });
 
   it("hops at crossings between child lines and buses, and double lines", () => {
-    const { svg } = renderKakeizu(`kakeizu 1
+    const { svg, layout } = renderKakeizu(`kakeizu 1
 notation japanese
 person g1 gender=male
 person g2 gender=female
@@ -429,10 +463,10 @@ child p1 of g1 + g2
 child c of p1 + p2
 child c of g1 + g2 relation=adopted
 `);
-    // Adopted = double line in japanese notation; each of its two lines
-    // hops over the parents' marriage line.
+    // Adopted = double line in japanese notation. When a crossing
+    // remains after optimisation, each line hops over it.
     const arcs = svg!.match(/ A 7 7 0 0 1 /g) ?? [];
-    expect(arcs.length).toBeGreaterThanOrEqual(2);
+    expect(arcs.length).toBeGreaterThanOrEqual(countCrossings(layout!));
   });
 });
 
