@@ -536,8 +536,8 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         if (generation.get(a) === generation.get(b)) continue;
         const lower = generation.get(a)! > generation.get(b)! ? a : b;
         const upper = lower === a ? b : a;
-        const intervalMin = Math.min(cross.get(a)!, cross.get(b)!);
-        const intervalMax = Math.max(cross.get(a)!, cross.get(b)!);
+        const intervalMin = Math.min(cross.get(a!)!, cross.get(b!)!);
+        const intervalMax = Math.max(cross.get(a!)!, cross.get(b!)!);
         const upperHalf = crossExtentOf(upper) / 2;
         for (const id of inComponent) {
           if (id === a || id === b) continue;
@@ -708,8 +708,8 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const rangeOf = (unionIndex: number) => {
       const [a, b] = ast.unions[unionIndex].partners;
       return [
-        Math.min(cross.get(a)!, cross.get(b)!),
-        Math.max(cross.get(a)!, cross.get(b)!),
+        Math.min(cross.get(a!)!, cross.get(b!)!),
+        Math.max(cross.get(a!)!, cross.get(b!)!),
       ] as const;
     };
     for (const unionIndexes of byPersonMain.values()) {
