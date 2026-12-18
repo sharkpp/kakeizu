@@ -965,7 +965,23 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
             if (s.union === t.union) continue;
             const sVert = s.c1 === s.c2;
             const tVert = t.c1 === t.c2;
-            if (sVert === tVert) continue;
+            if (sVert === tVert) {
+              // Collinear overlapping lines from different unions
+              // merge into one and must be avoided.
+              if (sVert && Math.abs(s.c1 - t.c1) < 0.01) {
+                const overlap =
+                  Math.min(Math.max(s.m1, s.m2), Math.max(t.m1, t.m2)) -
+                  Math.max(Math.min(s.m1, s.m2), Math.min(t.m1, t.m2));
+                if (overlap > 2) crossings += 4;
+              }
+              if (!sVert && Math.abs(s.m1 - t.m1) < 0.01) {
+                const overlap =
+                  Math.min(Math.max(s.c1, s.c2), Math.max(t.c1, t.c2)) -
+                  Math.max(Math.min(s.c1, s.c2), Math.min(t.c1, t.c2));
+                if (overlap > 2) crossings += 4;
+              }
+              continue;
+            }
             const v = sVert ? s : t;
             const h = sVert ? t : s;
             if (
