@@ -698,3 +698,30 @@ child kid of father
     expect(Math.abs(entryX(aux) - node.cx)).toBeGreaterThanOrEqual(12);
   });
 });
+
+describe("sibling order direction", () => {
+  const src = (writing: string) => `kakeizu 1
+writing ${writing}
+person f name="父"
+person m name="母"
+person a name="長男" birth=2010
+person b name="次男" birth=2013
+person c name="三男" birth=2016
+union f + m
+child a of f + m order=1
+child b of f + m order=2
+child c of f + m order=3
+`;
+  const cx = (writing: string, id: string) =>
+    renderKakeizu(src(writing)).layout!.nodes.find((n) => n.person.id === id)!.cx;
+
+  it("eldest is leftmost in horizontal writing", () => {
+    expect(cx("horizontal", "a")).toBeLessThan(cx("horizontal", "b"));
+    expect(cx("horizontal", "b")).toBeLessThan(cx("horizontal", "c"));
+  });
+
+  it("eldest is rightmost in vertical writing", () => {
+    expect(cx("vertical", "a")).toBeGreaterThan(cx("vertical", "b"));
+    expect(cx("vertical", "b")).toBeGreaterThan(cx("vertical", "c"));
+  });
+});

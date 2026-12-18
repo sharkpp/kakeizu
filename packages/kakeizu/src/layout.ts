@@ -566,6 +566,39 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
       }
     }
 
+    // Sibling order direction is fixed by the writing mode: vertical
+    // writing reads right-to-left, so the eldest sibling is rightmost;
+    // horizontal writing reads left-to-right, eldest leftmost. The
+    // barycentre sweeps do not guarantee this, so repair inversions by
+    // swapping whole blocks.
+    const eldestFirstSign = writing === "vertical" ? -1 : 1;
+    for (let pass = 0; pass < 12; pass++) {
+      let swapped = false;
+      for (const children of childrenOfUnion.values()) {
+        const sibs = children.filter((c) => inComponent.has(c));
+        for (let i = 1; i < sibs.length; i++) {
+          const elder = sibs[i - 1];
+          const younger = sibs[i];
+          if (generation.get(elder) !== generation.get(younger)) continue;
+          const diff = (cross.get(younger)! - cross.get(elder)!) * eldestFirstSign;
+          if (diff > 0) continue;
+          const blockElder = blockOf.get(elder)!;
+          const blockYounger = blockOf.get(younger)!;
+          if (blockElder === blockYounger) continue;
+          const delta = blockCentre(blockYounger) - blockCentre(blockElder);
+          shiftBlock(blockElder, delta);
+          shiftBlock(blockYounger, -delta);
+          swapped = true;
+        }
+      }
+      for (const gen of generations) {
+        const row = blocksByGen.get(gen)!;
+        row.sort((x, y) => blockCentre(x) - blockCentre(y));
+        enforceSpacing(row);
+      }
+      if (!swapped) break;
+    }
+
     // Normalise this component and pack it after the previous ones.
     const minCross = Math.min(...component.map((id) => cross.get(id)! - crossExtentOf(id) / 2));
     const maxCross = Math.max(...component.map((id) => cross.get(id)! + crossExtentOf(id) / 2));
