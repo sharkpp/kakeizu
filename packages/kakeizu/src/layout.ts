@@ -72,12 +72,15 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
 
   const diagnostics: Diagnostic[] = [];
   const personById = new Map(ast.persons.map((p) => [p.id, p]));
+  // Sizes never change during a layout, and the optimiser asks for
+  // them inside its innermost loops, so compute each once.
+  const sizeById = new Map(ast.persons.map((p) => [p.id, sizeOf(p)]));
   const crossExtentOf = (id: string) => {
-    const size = sizeOf(personById.get(id)!);
+    const size = sizeById.get(id)!;
     return vertical ? size.width : size.height;
   };
   const mainExtentOf = (id: string) => {
-    const size = sizeOf(personById.get(id)!);
+    const size = sizeById.get(id)!;
     return vertical ? size.height : size.width;
   };
   const declIndex = new Map(ast.persons.map((p, i) => [p.id, i]));
@@ -621,30 +624,98 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         m2: number;
         own: Set<string>;
       }
+      // Main-axis geometry (generation row, box extent, stretched
+      // partner box) is fixed while only cross positions move, so
+      // resolve it once instead of inside every cost evaluation.
+      const mainCentreOf = new Map(
+        component.map((id) => [id, genCentre.get(generation.get(id)!)!]),
+      );
+      const halfCrossOf = new Map(component.map((id) => [id, crossExtentOf(id) / 2]));
+      const halfMainOf = new Map(component.map((id) => [id, mainExtentOf(id) / 2]));
+      const boxMain = new Map(
+        component.map((id) => {
+          const m = mainCentreOf.get(id)!;
+          let m2 = m + mainExtentOf(id) / 2;
+          for (const union of ast.unions) {
+            if (union.partners.length !== 2 || !union.partners.includes(id)) continue;
+            const other = union.partners.find((p) => p !== id)!;
+            const otherMain = genCentre.get(generation.get(other)!)!;
+            if (otherMain > m) m2 = Math.max(m2, otherMain + 20);
+          }
+          return [id, { m1: m - mainExtentOf(id) / 2, m2 }] as const;
+        }),
+      );
+      // Static groupings the segment builder needs on every cost
+      // evaluation; only cross positions change between calls.
+      const mainOfId = (id: string) => genCentre.get(generation.get(id)!)!;
+      const partnersInComponent = ast.unions.map((union) =>
+        union.partners.filter((p) => inComponent.has(p)),
+      );
+      const junctionMain = partnersInComponent.map((partners) =>
+        partners.length > 0 ? Math.max(...partners.map(mainOfId)) : 0,
+      );
+      const busGroups = (() => {
+        const byChildGen = new Map<number, number[]>();
+        for (const unionIndex of childrenOfUnion.keys()) {
+          const children = childrenOfUnion.get(unionIndex)!;
+          if (!children.some((c) => inComponent.has(c))) continue;
+          const gen = Math.min(...children.map((c) => generation.get(c)!));
+          byChildGen.set(gen, [...(byChildGen.get(gen) ?? []), unionIndex]);
+        }
+        return [...byChildGen.entries()];
+      })();
+      const laneGroups = (() => {
+        const byPersonMain = new Map<string, number[]>();
+        ast.unions.forEach((union, unionIndex) => {
+          if (union.partners.length !== 2) return;
+          const [a, b] = union.partners;
+          if (!inComponent.has(a) || !inComponent.has(b)) return;
+          const lowerMain = Math.max(mainOfId(a), mainOfId(b));
+          for (const partner of union.partners) {
+            const key = `${partner}|${lowerMain}`;
+            byPersonMain.set(key, [...(byPersonMain.get(key) ?? []), unionIndex]);
+          }
+        });
+        return [...byPersonMain.values()].filter((g) => g.length >= 2);
+      })();
+      const marriageUnions = ast.unions.flatMap((union, unionIndex) => {
+        if (union.partners.length !== 2) return [];
+        const [a, b] = union.partners;
+        if (!inComponent.has(a) || !inComponent.has(b)) return [];
+        return [
+          {
+            unionIndex,
+            a,
+            b,
+            main: Math.max(mainOfId(a), mainOfId(b)),
+            own: new Set(union.partners),
+          },
+        ];
+      });
+      const orderedLinks = [
+        ...[...primary.values()].filter((l) => inComponent.has(l.child)),
+        ...ast.children.filter((l) => inComponent.has(l.child) && primary.get(l.child) !== l),
+      ]
+        .filter((link) => partnersInComponent[link.unionIndex].length > 0)
+        .map((link) => ({
+          link,
+          own: new Set([...ast.unions[link.unionIndex].partners, link.child]),
+        }));
       const buildSegments = (): Seg[] => {
         // Mirror the final edge construction (bus staggering, trunk
         // snapping, marriage lanes, auxiliary entry offset and the
         // detour around boxes) in cross/main coordinates, so the cost
         // matches the drawn result.
-        const mainOfId = (id: string) => genCentre.get(generation.get(id)!)!;
         const junctionOf = (unionIndex: number) => {
-          const union = ast.unions[unionIndex];
-          const partners = union.partners.filter((p) => inComponent.has(p));
+          const partners = partnersInComponent[unionIndex];
           return {
             crossPos: partners.reduce((sum, p) => sum + cross.get(p)!, 0) / partners.length,
-            mainPos: Math.max(...partners.map(mainOfId)),
+            mainPos: junctionMain[unionIndex],
           };
         };
         const busMainByUnion = new Map<number, number>();
         {
-          const byChildGen = new Map<number, number[]>();
-          for (const unionIndex of childrenOfUnion.keys()) {
-            const children = childrenOfUnion.get(unionIndex)!;
-            if (!children.some((c) => inComponent.has(c))) continue;
-            const gen = Math.min(...children.map((c) => generation.get(c)!));
-            byChildGen.set(gen, [...(byChildGen.get(gen) ?? []), unionIndex]);
-          }
-          for (const [gen, unionIndexes] of byChildGen) {
+          for (const [gen, unionIndexes] of busGroups) {
             const ranges = unionIndexes.map((unionIndex) => {
               const j = junctionOf(unionIndex);
               const childCrosses = childrenOfUnion
@@ -676,14 +747,11 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         }
         const trunkByUnion = new Map<number, number>();
         for (const [unionIndex, children] of childrenOfUnion) {
-          const union = ast.unions[unionIndex];
-          if (!union.partners.some((p) => inComponent.has(p))) continue;
+          if (partnersInComponent[unionIndex].length === 0) continue;
           // The trunk may drop anywhere along the marriage line, so
           // put it over the children's centre (clamped to the
           // partners' span) instead of forcing the union centre.
-          const partnerCrosses = union.partners
-            .filter((p) => inComponent.has(p))
-            .map((p) => cross.get(p)!);
+          const partnerCrosses = partnersInComponent[unionIndex].map((p) => cross.get(p)!);
           const lo = Math.min(...partnerCrosses);
           const hi = Math.max(...partnerCrosses);
           const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
@@ -705,17 +773,6 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         }
         const laneOffset = new Map<number, number>();
         {
-          const byPersonMain = new Map<string, number[]>();
-          ast.unions.forEach((union, unionIndex) => {
-            if (union.partners.length !== 2) return;
-            const [a, b] = union.partners;
-            if (!inComponent.has(a) || !inComponent.has(b)) return;
-            const lowerMain = Math.max(mainOfId(a), mainOfId(b));
-            for (const partner of union.partners) {
-              const key = `${partner}|${lowerMain}`;
-              byPersonMain.set(key, [...(byPersonMain.get(key) ?? []), unionIndex]);
-            }
-          });
           const rangeOf = (unionIndex: number) => {
             const [a, b] = ast.unions[unionIndex].partners;
             return [
@@ -723,8 +780,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
               Math.max(cross.get(a!)!, cross.get(b!)!),
             ] as const;
           };
-          for (const unionIndexes of byPersonMain.values()) {
-            if (unionIndexes.length < 2) continue;
+          for (const unionIndexes of laneGroups) {
             const overlapping = unionIndexes.filter((u, i) =>
               unionIndexes.some((v, j) => {
                 if (i === j) return false;
@@ -746,28 +802,19 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           own: Set<string>;
         }
         const polys: Poly[] = [];
-        ast.unions.forEach((union, unionIndex) => {
-          if (union.partners.length !== 2) return;
-          const [a, b] = union.partners;
-          if (!inComponent.has(a) || !inComponent.has(b)) return;
-          const main = Math.max(mainOfId(a), mainOfId(b)) + (laneOffset.get(unionIndex) ?? 0);
+        for (const { unionIndex, a, b, main: baseMain, own } of marriageUnions) {
+          const main = baseMain + (laneOffset.get(unionIndex) ?? 0);
           polys.push({
             union: unionIndex,
             pts: [
               { c: cross.get(a)!, m: main },
               { c: cross.get(b)!, m: main },
             ],
-            own: new Set(union.partners),
+            own,
           });
-        });
+        }
         const auxCount = new Map<string, number>();
-        const orderedLinks = [
-          ...[...primary.values()].filter((l) => inComponent.has(l.child)),
-          ...ast.children.filter((l) => inComponent.has(l.child) && primary.get(l.child) !== l),
-        ];
-        for (const link of orderedLinks) {
-          const union = ast.unions[link.unionIndex];
-          if (!union.partners.some((p) => inComponent.has(p))) continue;
+        for (const { link, own } of orderedLinks) {
           const auxiliary = primary.get(link.child) !== link;
           const j = junctionOf(link.unionIndex);
           const trunk = trunkByUnion.get(link.unionIndex) ?? j.crossPos;
@@ -789,31 +836,16 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
             { c: childCross, m: busMain },
             { c: childCross, m: childTop },
           ].filter((p, i, all) => i === 0 || p.c !== all[i - 1].c || p.m !== all[i - 1].m);
-          polys.push({
-            union: link.unionIndex,
-            pts,
-            own: new Set([...union.partners, link.child]),
-          });
+          polys.push({ union: link.unionIndex, pts, own });
         }
         // Detour around boxes in one straight channel, as drawn.
         const rectOf = (id: string) => {
           const c = cross.get(id)!;
           const halfCross = crossExtentOf(id) / 2;
-          const m = mainOfId(id);
-          let mainEnd = m + mainExtentOf(id) / 2;
-          for (const union of ast.unions) {
-            if (union.partners.length !== 2 || !union.partners.includes(id)) continue;
-            const other = union.partners.find((p) => p !== id)!;
-            if (mainOfId(other) > m) mainEnd = Math.max(mainEnd, mainOfId(other) + 20);
-          }
-          return {
-            c1: c - halfCross,
-            c2: c + halfCross,
-            m1: m - mainExtentOf(id) / 2,
-            m2: mainEnd,
-          };
+          const { m1, m2 } = boxMain.get(id)!;
+          return { c1: c - halfCross, c2: c + halfCross, m1, m2 };
         };
-        const rects = new Map(component.map((id) => [id, rectOf(id)]));
+        const rectList = component.map((id) => ({ id, ...rectOf(id) }));
         const hits = (
           a: { c: number; m: number },
           b: { c: number; m: number },
@@ -844,9 +876,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
             for (let i = 1; i < poly.pts.length && !detoured; i++) {
               const a = poly.pts[i - 1];
               const b = poly.pts[i];
-              const blockers = component
-                .filter((id) => !poly.own.has(id) && hits(a, b, rects.get(id)!))
-                .map((id) => rects.get(id)!);
+              const blockers = rectList.filter((r) => !poly.own.has(r.id) && hits(a, b, r));
               if (blockers.length === 0) continue;
               const clearance = 10;
               let detour: { c: number; m: number }[];
@@ -855,20 +885,25 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
                 const bottom = Math.max(a.m, b.m);
                 const leftC = Math.min(...blockers.map((r) => r.c1)) - clearance;
                 const rightC = Math.max(...blockers.map((r) => r.c2)) + clearance;
-                const channelHits = (c: number) =>
-                  component.filter((id) => {
-                    if (poly.own.has(id)) return false;
-                    const r = rects.get(id)!;
-                    return (
+                const channelHits = (c: number) => {
+                  let count = 0;
+                  for (const r of rectList) {
+                    if (
+                      !poly.own.has(r.id) &&
                       c > r.c1 + 2 &&
                       c < r.c2 - 2 &&
                       Math.max(top, r.m1 + 2) < Math.min(bottom, r.m2 - 2)
-                    );
-                  }).length;
+                    ) {
+                      count++;
+                    }
+                  }
+                  return count;
+                };
+                const leftHits = channelHits(leftC);
+                const rightHits = channelHits(rightC);
                 const detourC =
-                  channelHits(leftC) < channelHits(rightC) ||
-                  (channelHits(leftC) === channelHits(rightC) &&
-                    Math.abs(a.c - leftC) <= Math.abs(a.c - rightC))
+                  leftHits < rightHits ||
+                  (leftHits === rightHits && Math.abs(a.c - leftC) <= Math.abs(a.c - rightC))
                     ? leftC
                     : rightC;
                 const m1 = Math.max(top, Math.min(...blockers.map((r) => r.m1)) - clearance);
@@ -892,20 +927,25 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
                 const right = Math.max(a.c, b.c);
                 const topM = Math.min(...blockers.map((r) => r.m1)) - clearance;
                 const bottomM = Math.max(...blockers.map((r) => r.m2)) + clearance;
-                const channelHits = (m: number) =>
-                  component.filter((id) => {
-                    if (poly.own.has(id)) return false;
-                    const r = rects.get(id)!;
-                    return (
+                const channelHits = (m: number) => {
+                  let count = 0;
+                  for (const r of rectList) {
+                    if (
+                      !poly.own.has(r.id) &&
                       m > r.m1 + 2 &&
                       m < r.m2 - 2 &&
                       Math.max(left, r.c1 + 2) < Math.min(right, r.c2 - 2)
-                    );
-                  }).length;
+                    ) {
+                      count++;
+                    }
+                  }
+                  return count;
+                };
+                const topHits = channelHits(topM);
+                const bottomHits = channelHits(bottomM);
                 const detourM =
-                  channelHits(topM) < channelHits(bottomM) ||
-                  (channelHits(topM) === channelHits(bottomM) &&
-                    Math.abs(a.m - topM) <= Math.abs(a.m - bottomM))
+                  topHits < bottomHits ||
+                  (topHits === bottomHits && Math.abs(a.m - topM) <= Math.abs(a.m - bottomM))
                     ? topM
                     : bottomM;
                 const c1 = Math.max(left, Math.min(...blockers.map((r) => r.c1)) - clearance);
@@ -958,11 +998,29 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         let throughBox = 0;
         let length = 0;
         for (const s of segs) length += Math.abs(s.c1 - s.c2) + Math.abs(s.m1 - s.m2);
+        const bounds = segs.map((s) => ({
+          cLo: Math.min(s.c1, s.c2),
+          cHi: Math.max(s.c1, s.c2),
+          mLo: Math.min(s.m1, s.m2),
+          mHi: Math.max(s.m1, s.m2),
+        }));
         for (let i = 0; i < segs.length; i++) {
           for (let j = i + 1; j < segs.length; j++) {
             const s = segs[i];
             const t = segs[j];
             if (s.union === t.union) continue;
+            // Ranges separated by more than the collinear tolerance
+            // (0.01) can neither cross nor overlap.
+            const sb = bounds[i];
+            const tb = bounds[j];
+            if (
+              sb.cHi + 0.01 <= tb.cLo ||
+              tb.cHi + 0.01 <= sb.cLo ||
+              sb.mHi + 0.01 <= tb.mLo ||
+              tb.mHi + 0.01 <= sb.mLo
+            ) {
+              continue;
+            }
             const sVert = s.c1 === s.c2;
             const tVert = t.c1 === t.c2;
             if (sVert === tVert) {
@@ -998,9 +1056,9 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           for (const id of component) {
             if (s.own.has(id)) continue;
             const c = cross.get(id)!;
-            const halfCross = crossExtentOf(id) / 2;
-            const m = genCentre.get(generation.get(id)!)!;
-            const halfMain = mainExtentOf(id) / 2;
+            const halfCross = halfCrossOf.get(id)!;
+            const m = mainCentreOf.get(id)!;
+            const halfMain = halfMainOf.get(id)!;
             if (s.c1 === s.c2) {
               if (
                 s.c1 > c - halfCross + 2 &&
@@ -1027,20 +1085,9 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         let boxOverlaps = 0;
         const rects = component.map((id) => {
           const c = cross.get(id)!;
-          const m = genCentre.get(generation.get(id)!)!;
-          let mainEnd = m + mainExtentOf(id) / 2;
-          for (const union of ast.unions) {
-            if (union.partners.length !== 2 || !union.partners.includes(id)) continue;
-            const other = union.partners.find((p) => p !== id)!;
-            const otherMain = genCentre.get(generation.get(other)!)!;
-            if (otherMain > m) mainEnd = Math.max(mainEnd, otherMain + 20);
-          }
-          return {
-            c1: c - crossExtentOf(id) / 2,
-            c2: c + crossExtentOf(id) / 2,
-            m1: m - mainExtentOf(id) / 2,
-            m2: mainEnd,
-          };
+          const halfCross = halfCrossOf.get(id)!;
+          const { m1, m2 } = boxMain.get(id)!;
+          return { c1: c - halfCross, c2: c + halfCross, m1, m2 };
         });
         for (let i = 0; i < rects.length; i++) {
           for (let j = i + 1; j < rects.length; j++) {
