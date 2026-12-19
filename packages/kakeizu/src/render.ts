@@ -3,6 +3,7 @@ import { parseKakeizu } from "./parser.js";
 import type {
   Ast,
   Diagnostic,
+  Layout,
   LayoutEdge,
   Notation,
   PartialDate,
@@ -338,7 +339,7 @@ function fitText(text: string, fontSize: number, maxWidth: number): string {
 
 function formatDate(date: PartialDate): string {
   if (date.unknown) return "?";
-  const parts = [String(date.year)];
+  const parts = [date.year < 0 ? `BC${-date.year}` : String(date.year)];
   if (date.month !== undefined) parts.push(String(date.month));
   if (date.day !== undefined) parts.push(String(date.day));
   return (date.circa ? "~" : "") + parts.join("/");
@@ -349,6 +350,120 @@ function lifeSpan(birth?: PartialDate, death?: PartialDate): string | null {
   if (birth && death) return `${formatDate(birth)}–${formatDate(death)}`;
   if (birth) return `${formatDate(birth)}–`;
   return `–${formatDate(death!)}`;
+}
+
+function yearLabel(year: number): string {
+  return year < 0 ? `BC${-year}` : String(year);
+}
+
+/** Life-span chart （人物年表）: bars, time axis, tick grid, labels. */
+function renderTimeline(parts: string[], layout: Layout, theme: Theme): void {
+  const tl = layout.timeline!;
+  const horizontal = tl.orientation === "horizontal";
+  // Grid lines and tick labels.
+  for (const tick of tl.ticks) {
+    if (horizontal) {
+      parts.push(
+        `<line x1="${num(tick.pos)}" y1="${num(tl.laneStart - 6)}" x2="${num(tick.pos)}" ` +
+          `y2="${num(tl.laneEnd)}" stroke="${theme.nodeBorder}" stroke-width="0.7" opacity="0.45"/>`,
+        `<text x="${num(tick.pos)}" y="${num(tl.laneStart - 12)}" text-anchor="middle" ` +
+          `font-size="12" fill="${theme.subtext}">${yearLabel(tick.year)}</text>`,
+      );
+    } else {
+      parts.push(
+        `<line x1="${num(tl.laneStart - 6)}" y1="${num(tick.pos)}" x2="${num(tl.laneEnd)}" ` +
+          `y2="${num(tick.pos)}" stroke="${theme.nodeBorder}" stroke-width="0.7" opacity="0.45"/>`,
+        `<text x="${num(tl.laneStart - 12)}" y="${num(tick.pos + 4)}" text-anchor="end" ` +
+          `font-size="12" fill="${theme.subtext}">${yearLabel(tick.year)}</text>`,
+      );
+    }
+  }
+  layout.nodes.forEach((node, index) => {
+    const person = node.person;
+    const accent = person.color ?? theme[person.gender];
+    const birthKnown = Boolean(person.birth && !person.birth.unknown);
+    const deathKnown = Boolean(person.death && !person.death.unknown);
+    const fadeStart = !birthKnown || Boolean(person.birth?.circa);
+    const fadeEnd = !deathKnown || Boolean(person.death?.circa);
+    const age = birthKnown && deathKnown ? person.death!.year - person.birth!.year : null;
+    const nameLabel = age !== null ? `${person.name}（${age}）` : person.name;
+    parts.push(`<g data-person-id="${escapeXml(person.id)}">`);
+    parts.push(`<title>${escapeXml(person.name)}</title>`);
+    // Bar with faded ends for circa / unknown dates.
+    const gradId = `tl-fade-${index}`;
+    const fadeLen = Math.min(20, (horizontal ? node.width : node.height) / 3);
+    const stops: string[] = [];
+    if (fadeStart) stops.push(`<stop offset="0" stop-color="${accent}" stop-opacity="0.08"/>`);
+    stops.push(
+      `<stop offset="${fadeStart ? Math.min(0.5, fadeLen / Math.max(1, horizontal ? node.width : node.height)) : 0}" stop-color="${accent}" stop-opacity="0.92"/>`,
+    );
+    stops.push(
+      `<stop offset="${fadeEnd ? Math.max(0.5, 1 - fadeLen / Math.max(1, horizontal ? node.width : node.height)) : 1}" stop-color="${accent}" stop-opacity="0.92"/>`,
+    );
+    if (fadeEnd) stops.push(`<stop offset="1" stop-color="${accent}" stop-opacity="0.08"/>`);
+    parts.push(
+      `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="${horizontal ? 1 : 0}" y2="${horizontal ? 0 : 1}">${stops.join("")}</linearGradient></defs>`,
+      `<rect x="${num(node.x)}" y="${num(node.y)}" width="${num(node.width)}" height="${num(node.height)}" rx="4" fill="url(#${gradId})"/>`,
+    );
+    const birthLabel = birthKnown ? formatDate(person.birth!) : null;
+    const deathLabel = deathKnown ? formatDate(person.death!) : null;
+    if (horizontal) {
+      const labelY = node.cy + 5;
+      // Name after the bar end; before the start when space runs out.
+      if (node.x + node.width + 10 + textWidth(nameLabel, 14) <= layout.width - 8) {
+        parts.push(
+          `<text x="${num(node.x + node.width + 10)}" y="${num(labelY)}" font-size="14" ` +
+            `font-weight="bold" fill="${theme.text}">${escapeXml(nameLabel)}</text>`,
+        );
+      } else {
+        parts.push(
+          `<text x="${num(node.x - 10)}" y="${num(labelY)}" text-anchor="end" font-size="14" ` +
+            `font-weight="bold" fill="${theme.text}">${escapeXml(nameLabel)}</text>`,
+        );
+      }
+      if (birthLabel) {
+        parts.push(
+          `<text x="${num(node.x)}" y="${num(node.y - 4)}" font-size="11" fill="${theme.subtext}">${escapeXml(birthLabel)}</text>`,
+        );
+      }
+      if (deathLabel) {
+        parts.push(
+          `<text x="${num(node.x + node.width)}" y="${num(node.y - 4)}" text-anchor="end" font-size="11" fill="${theme.subtext}">${escapeXml(deathLabel)}</text>`,
+        );
+      }
+    } else {
+      // Vertical bar: name written vertically inside when it fits,
+      // otherwise below the bar.
+      const chars = [...nameLabel];
+      if (node.height >= chars.length * 17 + 12) {
+        const startY = node.y + 16;
+        chars.forEach((ch, i) => {
+          parts.push(
+            `<text x="${num(node.cx)}" y="${num(startY + i * 17)}" text-anchor="middle" ` +
+              `font-size="14" font-weight="bold" fill="#ffffff">${escapeXml(ch)}</text>`,
+          );
+        });
+      } else {
+        chars.forEach((ch, i) => {
+          parts.push(
+            `<text x="${num(node.cx)}" y="${num(node.y + node.height + (deathLabel ? 36 : 18) + i * 17)}" text-anchor="middle" ` +
+              `font-size="14" font-weight="bold" fill="${theme.text}">${escapeXml(ch)}</text>`,
+          );
+        });
+      }
+      if (birthLabel) {
+        parts.push(
+          `<text x="${num(node.cx)}" y="${num(node.y - 6)}" text-anchor="middle" font-size="11" fill="${theme.subtext}">${escapeXml(birthLabel)}</text>`,
+        );
+      }
+      if (deathLabel) {
+        parts.push(
+          `<text x="${num(node.cx)}" y="${num(node.y + node.height + 15)}" text-anchor="middle" font-size="11" fill="${theme.subtext}">${escapeXml(deathLabel)}</text>`,
+        );
+      }
+    }
+    parts.push("</g>");
+  });
 }
 
 export function renderKakeizu(input: string | Ast, options: RenderOptions = {}): RenderResult {
@@ -387,7 +502,9 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
       `height="${num(layout.height)}" viewBox="0 0 ${num(layout.width)} ${num(layout.height)}" ` +
       `role="img" font-family="${escapeXml(fontFamily)}">`,
   );
-  const desc = `${ast.persons.length}人の家系図`;
+  const desc = layout.timeline
+    ? `${ast.persons.length}人の人物年表`
+    : `${ast.persons.length}人の家系図`;
   parts.push(`<title>${escapeXml(title ?? "家系図")}</title><desc>${escapeXml(desc)}</desc>`);
   if (background) {
     parts.push(
@@ -399,6 +516,19 @@ export function renderKakeizu(input: string | Ast, options: RenderOptions = {}):
       `<text x="${num(layout.width / 2)}" y="34" text-anchor="middle" ` +
         `font-size="20" font-weight="bold" fill="${theme.text}">${escapeXml(title)}</text>`,
     );
+  }
+
+  if (layout.timeline) {
+    renderTimeline(parts, layout, theme);
+    parts.push("</svg>");
+    return {
+      svg: parts.join("\n"),
+      width: layout.width,
+      height: layout.height,
+      ast,
+      layout,
+      diagnostics,
+    };
   }
 
   const mainVertical = layout.direction === "top-down" || layout.direction === "bottom-up";

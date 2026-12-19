@@ -14,6 +14,7 @@ import type {
   Union,
   UnionStatus,
   Writing,
+  Mode,
 } from "./types.js";
 
 const RESERVED = new Set([
@@ -24,6 +25,7 @@ const RESERVED = new Set([
   "notation",
   "writing",
   "legend",
+  "mode",
   "person",
   "union",
   "child",
@@ -54,6 +56,7 @@ const UNION_STATUSES = ["married", "partner", "divorced", "separated", "widowed"
 const RELATIONS = ["biological", "adopted", "step", "foster", "unknown"];
 const NOTATIONS = ["standard", "japanese", "japanese-dotted"];
 const WRITINGS = ["horizontal", "vertical"];
+const MODES = ["tree", "timeline"];
 const SHAPES = ["box", "square"];
 
 interface Token {
@@ -283,20 +286,20 @@ export function parseDate(
   if (raw === "unknown") {
     return { year: 0, circa: false, unknown: true, raw };
   }
-  const m = /^(~)?(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(raw);
+  const m = /^(~)?(-)?(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(raw);
   if (!m) {
-    c.error("E010", `日付は [~]YYYY[-MM[-DD]] の形です: ${raw}`, lineNo, tok);
+    c.error("E010", `日付は [~][-]]YYYY[-MM[-DD]] の形です（-は紀元前）: ${raw}`, lineNo, tok);
     return undefined;
   }
-  const year = Number(m[2]);
-  const month = m[3] === undefined ? undefined : Number(m[3]);
-  const day = m[4] === undefined ? undefined : Number(m[4]);
-  if (year < 1 || (month !== undefined && (month < 1 || month > 12))) {
+  const year = Number(m[3]) * (m[2] === "-" ? -1 : 1);
+  const month = m[4] === undefined ? undefined : Number(m[4]);
+  const day = m[5] === undefined ? undefined : Number(m[5]);
+  if (year === 0 || (month !== undefined && (month < 1 || month > 12))) {
     c.error("E010", `日付が不正です: ${raw}`, lineNo, tok);
     return undefined;
   }
   if (day !== undefined) {
-    const daysInMonth = new Date(Date.UTC(year, month!, 0)).getUTCDate();
+    const daysInMonth = new Date(Date.UTC(Math.abs(year), month!, 0)).getUTCDate();
     if (day < 1 || day > daysInMonth) {
       c.error("E010", `日付が不正です: ${raw}`, lineNo, tok);
       return undefined;
@@ -355,6 +358,7 @@ export function parseKakeizu(source: string): ParseResult {
   const ast: Ast = {
     version: 1,
     direction: "top-down",
+    mode: "tree",
     theme: "default",
     notation: "standard",
     writing: "horizontal",
@@ -400,7 +404,8 @@ export function parseKakeizu(source: string): ParseResult {
       case "theme":
       case "notation":
       case "writing":
-      case "legend": {
+      case "legend":
+      case "mode": {
         if (seenDirectives.has(head)) {
           c.error("E011", `${head} が重複しています`, lineNo, tokens[0]);
           break;
@@ -425,6 +430,7 @@ export function parseKakeizu(source: string): ParseResult {
             notation: NOTATIONS,
             writing: WRITINGS,
             legend: ["show", "hide"],
+            mode: MODES,
           };
           const values = choices[head];
           if (!values.includes(tok.raw)) {
@@ -433,6 +439,7 @@ export function parseKakeizu(source: string): ParseResult {
           else if (head === "theme") ast.theme = tok.raw as ThemeName;
           else if (head === "notation") ast.notation = tok.raw as Notation;
           else if (head === "writing") ast.writing = tok.raw as Writing;
+          else if (head === "mode") ast.mode = tok.raw as Mode;
           else ast.legend = tok.raw === "show";
         }
         break;

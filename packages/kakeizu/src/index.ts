@@ -13,6 +13,8 @@ export type {
   LayoutEdge,
   LayoutNode,
   LayoutOptions,
+  Mode,
+  TimelineInfo,
   Notation,
   ParseResult,
   PartialDate,

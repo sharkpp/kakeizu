@@ -14,6 +14,8 @@ export type ChildRelation = "biological" | "adopted" | "step" | "foster" | "unkn
  */
 export type Notation = "standard" | "japanese" | "japanese-dotted";
 export type Writing = "horizontal" | "vertical";
+/** `tree` draws a family tree; `timeline` draws a life-span chart (人物年表). */
+export type Mode = "tree" | "timeline";
 export type PersonShape = "box" | "square";
 
 export interface Diagnostic {
@@ -84,6 +86,7 @@ export interface Ast {
   version: 1;
   title?: string;
   direction: Direction;
+  mode: Mode;
   theme: ThemeName;
   notation: Notation;
   writing: Writing;
@@ -100,6 +103,7 @@ export interface ParseResult {
 
 export interface LayoutOptions {
   direction?: Direction;
+  mode?: Mode;
   writing?: Writing;
   /** Reserve space for the legend. Default: the AST's legend flag. */
   includeLegend?: boolean;
@@ -138,6 +142,21 @@ export interface LayoutEdge {
   points: { x: number; y: number }[];
 }
 
+export interface TimelineInfo {
+  orientation: "horizontal" | "vertical";
+  /** True when time runs right-to-left / bottom-to-top. */
+  reversed: boolean;
+  minYear: number;
+  maxYear: number;
+  /** Pixel position of minYear along the time axis. */
+  origin: number;
+  pxPerYear: number;
+  ticks: { year: number; pos: number }[];
+  /** Lane area bounds across the time axis. */
+  laneStart: number;
+  laneEnd: number;
+}
+
 export interface Layout {
   width: number;
   height: number;
@@ -147,6 +166,8 @@ export interface Layout {
   legendHeight: number;
   nodes: LayoutNode[];
   edges: LayoutEdge[];
+  /** Present in timeline mode. */
+  timeline?: TimelineInfo;
   diagnostics: Diagnostic[];
 }
 

@@ -829,3 +829,40 @@ child child2 of husband + wife2
     }
   });
 });
+
+describe("timeline mode （人物年表）", () => {
+  const src = `kakeizu 1
+mode timeline
+direction left-right
+person a name="甲" birth=1500 death=1560
+person b name="乙" birth=1520 death=1600
+`;
+  it("draws horizontal bars in declaration order", () => {
+    const result = renderKakeizu(src);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.layout!.timeline!.orientation).toBe("horizontal");
+    const [a, b] = result.layout!.nodes;
+    expect(a.y).toBeLessThan(b.y);
+    expect(a.x).toBeLessThan(b.x);
+    expect(result.svg).toContain("甲（60）");
+  });
+
+  it("draws vertical bars with top-down direction", () => {
+    const result = renderKakeizu(src.replace("left-right", "top-down"));
+    expect(result.layout!.timeline!.orientation).toBe("vertical");
+    const [a, b] = result.layout!.nodes;
+    expect(a.x).toBeLessThan(b.x);
+    expect(a.y).toBeLessThan(b.y);
+  });
+
+  it("supports BCE dates", () => {
+    const result = renderKakeizu(src.replace("birth=1500 death=1560", "birth=~-2589 death=~-2566"));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.svg).toContain("BC2589");
+  });
+
+  it("rejects an unknown mode", () => {
+    const result = renderKakeizu(src.replace("mode timeline", "mode chart"));
+    expect(result.svg).toBeNull();
+  });
+});

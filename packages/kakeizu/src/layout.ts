@@ -7,6 +7,7 @@ import type {
   LayoutNode,
   LayoutOptions,
 } from "./types.js";
+import { layoutTimeline } from "./timeline.js";
 
 interface Block {
   members: string[];
@@ -33,6 +34,12 @@ export function primaryLinks(ast: Ast): Map<string, ChildLink> {
 }
 
 export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
+  if ((options.mode ?? ast.mode) === "timeline") {
+    return layoutTimeline(ast, {
+      ...options,
+      includeTitle: options.includeTitle ?? Boolean(ast.title),
+    });
+  }
   const direction = options.direction ?? ast.direction;
   const writing = options.writing ?? ast.writing;
   const crossGap = options.crossGap ?? 54;

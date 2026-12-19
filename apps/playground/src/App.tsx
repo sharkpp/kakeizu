@@ -423,6 +423,7 @@ export default function App() {
   const theme = getDirective(source, "theme") ?? result.ast?.theme ?? "default";
   const notation = getDirective(source, "notation") ?? result.ast?.notation ?? "standard";
   const writing = getDirective(source, "writing") ?? result.ast?.writing ?? "horizontal";
+  const mode = getDirective(source, "mode") ?? result.ast?.mode ?? "tree";
 
   return (
     <div className="app">
@@ -444,6 +445,15 @@ export default function App() {
               const sample = SAMPLES.find((s) => s.id === id);
               if (sample) setSource(sample.source);
             }}
+          />
+          <MySelect
+            label="モード"
+            value={mode}
+            options={[
+              { id: "tree", label: "家系図" },
+              { id: "timeline", label: "人物年表" },
+            ]}
+            onChange={(value) => setSource((s) => setDirective(s, "mode", value))}
           />
           <MySelect
             label="向き"

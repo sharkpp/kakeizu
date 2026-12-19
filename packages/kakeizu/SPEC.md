@@ -38,7 +38,8 @@
 - **属性**: `キー=値`。`=` の前後に空白を入れない。値は文字列か、空白を含まない
   裸のトークン（`[^\s#]+`、ただし色指定は上記例外）。同じ文で同じキーを
   2回書くのはエラー（E008）。
-- **日付**: `[~]YYYY[-MM[-DD]]`。`~` は「頃（circa）」を表す。
+- **日付**: `[~][-]]YYYY[-MM[-DD]]`。`~` は「頃（circa）」、年の前の `-` は
+  紀元前（例: `-2589` は紀元前2589年、表示は `BC2589`）。
   `YYYY` は4桁（0001–9999）、`MM` は01–12、`DD` はその月の実在する日。
   精度は年・年月・年月日の3段階。`unknown` という裸トークンも日付として書ける
   （不明であることを明示する。省略とは描画上同じだが、意味として区別する）。
@@ -50,7 +51,7 @@ document    = { blank | comment } , header , { line } ;
 header      = "kakeizu" , ws , version ;              (* 最初の意味のある行 *)
 version     = "1" ;
 line        = blank | comment | statement ;
-statement   = title | direction | theme | notation | writing | legend
+statement   = title | direction | theme | notation | writing | legend | mode
             | person | union | child ;
 title       = "title" , ws , string ;
 direction   = "direction" , ws , ( "top-down" | "bottom-up"
@@ -60,6 +61,7 @@ notation    = "notation" , ws , ( "standard" | "japanese"
                                 | "japanese-dotted" ) ;
 writing     = "writing" , ws , ( "horizontal" | "vertical" ) ;
 legend      = "legend" , ws , ( "show" | "hide" ) ;
+mode        = "mode" , ws , ( "tree" | "timeline" ) ;
 person      = "person" , ws , id , { ws , attribute } ;
 union       = "union" , ws , [ id , ":" , ws ] , id , ws , "+" , ws , id ,
               { ws , attribute } ;
@@ -70,9 +72,10 @@ attribute   = key , "=" , ( string | bare-token ) ;
 
 - ヘッダは最初の意味のある行でなければならない。欠落・形式不正は E001、
   未対応バージョンは E002。
-- `title` / `direction` / `theme` / `notation` / `writing` / `legend` は
-  文書中に各1回まで（2回目は E011）。既定値は `direction top-down`、
-  `theme default`、`notation standard`、`writing horizontal`、`legend hide`。
+- `title` / `direction` / `theme` / `notation` / `writing` / `legend` /
+  `mode` は文書中に各1回まで（2回目は E011）。既定値は
+  `direction top-down`、`theme default`、`notation standard`、
+  `writing horizontal`、`legend hide`、`mode tree`。
   位置はヘッダ以降どこでもよい。
 - 文のキーワード以外で始まる行は E003。
 
@@ -207,6 +210,20 @@ ID を付けない union は、同じ2人の組み合わせが一意な場合に
   世代の行の高さは、その行で最も高い箱に合わせる。
 - 兄弟姉妹のバス（横線）は、別の union のバスと重なって「全員同じ親」に
   読めないよう、世代間の隙間の中で高さをずらす。
+
+## 6.1 人物年表モード（`mode timeline`）
+
+- `mode timeline` では家系図ではなく人物年表を描く。各人物を
+  `birth` から `death` までのバーとして、宣言順に1人1レーンで並べる。
+  `union` / `child` は描画に使わない（書いてもよい）。
+- 向きは `direction` で決める。`left-right` / `right-left` は時間軸が
+  横（バーは横向き）、`top-down` / `bottom-up` は時間軸が縦
+  （バーは縦向き、名前は縦書きでバー内またはバーの先）。
+- 時間軸の目盛りは期間に応じて自動で刻む（1/2/5×10^n 年）。
+  紀元前は `BC` 付きで表示する。
+- バーの端に生年・没年、名前の横に享年（没年−生年）を表示する。
+  「頃」（`~`）や不明（省略・`unknown`）の端はフェードで表す。
+- バーの色は `color`、なければ性別によるテーマ色。
 
 ## 7. 描画の約束
 

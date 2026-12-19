@@ -286,4 +286,36 @@ child elder of first
 child younger of second
 `,
   },
+  {
+    id: "sengoku-timeline",
+    label: "戦国人物年表（横）",
+    source: `kakeizu 1
+title "戦国人物年表"
+mode timeline
+direction left-right
+
+person nobunaga name="織田信長" gender=male birth=1534 death=1582
+person hideyoshi name="豊臣秀吉" gender=male birth=1536 death=1598
+person mitsuhide name="明智光秀" gender=male birth=1528 death=1582
+person yoshiaki name="足利義昭" gender=male birth=1537 death=1597
+person ieyasu name="徳川家康" gender=male birth=1543 death=1616
+person yukimura name="真田幸村" gender=male birth=1567 death=1615
+`,
+  },
+  {
+    id: "ancient-timeline",
+    label: "古代人物年表（縦・紀元前）",
+    source: `kakeizu 1
+title "古代人物年表"
+mode timeline
+direction top-down
+writing vertical
+
+person hatshepsut name="ハトシェプスト" gender=female birth=~-1507 death=~-1458
+person thutmose name="トトメス3世" gender=male birth=~-1479 death=~-1425
+person akhenaten name="アクエンアテン" gender=male birth=~-1380 death=~-1336
+person tutankhamun name="ツタンカーメン" gender=male birth=~-1341 death=~-1323
+person ramses name="ラムセス2世" gender=male birth=~-1303 death=~-1213
+`,
+  },
 ];
