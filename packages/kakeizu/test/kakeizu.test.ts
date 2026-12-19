@@ -799,3 +799,33 @@ child c of parent
     }
   });
 });
+
+describe("horizontal line alignment and name clearance", () => {
+  it("shifts the person, not the marriage line, when lines would overlap", () => {
+    const src = `kakeizu 1
+person husband name="夫" generation=0
+person wife1 name="妻1" shape=square generation=1
+person wife2 name="妻2" shape=square generation=1
+person child1 name="子1"
+person child2 name="子2"
+union husband + wife1
+union husband + wife2
+child child1 of husband + wife1
+child child2 of husband + wife2
+`;
+    const result = renderKakeizu(src);
+    const layout = result.layout!;
+    const nodes = new Map(layout.nodes.map((n) => [n.person.id, n]));
+    for (const edge of layout.edges.filter((e) => e.kind === "partner")) {
+      const ys = edge.points.map((p) => p.y);
+      expect(Math.max(...ys) - Math.min(...ys)).toBe(0);
+      // The horizontal line passes through the lower partner's
+      // centre; separation shifts the person, never the line.
+      const partners = result.ast!.unions[edge.unionIndex].partners;
+      const lower = partners
+        .map((id) => nodes.get(id)!)
+        .sort((a, b) => b.generation - a.generation)[0];
+      expect(ys[0]).toBeCloseTo(lower.cy, 5);
+    }
+  });
+});

@@ -853,7 +853,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           b: { c: number; m: number },
           r: { c1: number; c2: number; m1: number; m2: number },
         ) => {
-          const margin = 2;
+          const margin = -8;
           if (a.c === b.c) {
             return (
               a.c > r.c1 + margin &&
@@ -880,7 +880,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
               const b = poly.pts[i];
               const blockers = rectList.filter((r) => !poly.own.has(r.id) && hits(a, b, r));
               if (blockers.length === 0) continue;
-              const clearance = 10;
+              const clearance = 16;
               let detour: { c: number; m: number }[];
               if (a.c === b.c) {
                 const top = Math.min(a.m, b.m);
@@ -1364,7 +1364,63 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
         };
     }
   };
-  const mainOf = (id: string) => genCentre.get(generation.get(id)!)!;
+  const baseMainOf = (id: string) => genCentre.get(generation.get(id)!)!;
+  // Marriage lines that would overlap (e.g. two wives on the same
+  // side of one husband, both lines at her row) are separated by
+  // shifting the person's box a little along the generation axis,
+  // never by offsetting the horizontal line from the name centre.
+  // The box may stretch to cover the shifted position.
+  const mainOffset = new Map<string, number>();
+  {
+    const byPersonMain = new Map<string, number[]>();
+    ast.unions.forEach((union, unionIndex) => {
+      if (union.partners.length !== 2) return;
+      const lowerMain = Math.max(baseMainOf(union.partners[0]!), baseMainOf(union.partners[1]!));
+      for (const partner of union.partners) {
+        const key = `${partner}|${lowerMain}`;
+        byPersonMain.set(key, [...(byPersonMain.get(key) ?? []), unionIndex]);
+      }
+    });
+    const rangeOf = (unionIndex: number) => {
+      const [a, b] = ast.unions[unionIndex].partners;
+      return [
+        Math.min(cross.get(a!)!, cross.get(b!)!),
+        Math.max(cross.get(a!)!, cross.get(b!)!),
+      ] as const;
+    };
+    const laneOffset = new Map<number, number>();
+    for (const unionIndexes of byPersonMain.values()) {
+      if (unionIndexes.length < 2) continue;
+      const overlapping = unionIndexes.filter((u, i) =>
+        unionIndexes.some((v, j) => {
+          if (i === j) return false;
+          const [a1, a2] = rangeOf(u);
+          const [b1, b2] = rangeOf(v);
+          return Math.min(a2, b2) - Math.max(a1, b1) > 4;
+        }),
+      );
+      overlapping.forEach((unionIndex, i) => {
+        if (!laneOffset.has(unionIndex)) {
+          laneOffset.set(unionIndex, (i - (overlapping.length - 1) / 2) * 32);
+        }
+      });
+    }
+    for (const [unionIndex, offset] of laneOffset) {
+      if (offset === 0) continue;
+      const [a, b] = ast.unions[unionIndex].partners;
+      // Shift the lower partner; if both share a row, shift the one
+      // with fewer unions (the shared person stays put).
+      let target: string;
+      if (baseMainOf(a!) !== baseMainOf(b!)) {
+        target = baseMainOf(a!) > baseMainOf(b!) ? a! : b!;
+      } else {
+        const degree = (id: string) => ast.unions.filter((u) => u.partners.includes(id)).length;
+        target = degree(a!) <= degree(b!) ? a! : b!;
+      }
+      if (!mainOffset.has(target)) mainOffset.set(target, offset);
+    }
+  }
+  const mainOf = (id: string) => baseMainOf(id) + (mainOffset.get(id) ?? 0);
 
   // A partner in an earlier generation stretches their box (and name)
   // down to the other partner's row, so the marriage line is
@@ -1424,50 +1480,13 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     return { crossPos, mainPos };
   };
 
-  // Marriage lines that would overlap (e.g. two wives on the same
-  // side of one husband, both lines at his row) get separate lanes.
-  const partnerLaneOffset = new Map<number, number>();
-  {
-    const byPersonMain = new Map<string, number[]>();
-    ast.unions.forEach((union, unionIndex) => {
-      if (union.partners.length !== 2) return;
-      const lowerMain = Math.max(mainOf(union.partners[0]!), mainOf(union.partners[1]!));
-      for (const partner of union.partners) {
-        const key = `${partner}|${lowerMain}`;
-        byPersonMain.set(key, [...(byPersonMain.get(key) ?? []), unionIndex]);
-      }
-    });
-    const rangeOf = (unionIndex: number) => {
-      const [a, b] = ast.unions[unionIndex].partners;
-      return [
-        Math.min(cross.get(a!)!, cross.get(b!)!),
-        Math.max(cross.get(a!)!, cross.get(b!)!),
-      ] as const;
-    };
-    for (const unionIndexes of byPersonMain.values()) {
-      if (unionIndexes.length < 2) continue;
-      const overlapping = unionIndexes.filter((u, i) =>
-        unionIndexes.some((v, j) => {
-          if (i === j) return false;
-          const [a1, a2] = rangeOf(u);
-          const [b1, b2] = rangeOf(v);
-          return Math.min(a2, b2) - Math.max(a1, b1) > 4;
-        }),
-      );
-      overlapping.forEach((unionIndex, i) => {
-        if (!partnerLaneOffset.has(unionIndex)) {
-          partnerLaneOffset.set(unionIndex, (i - (overlapping.length - 1) / 2) * 16);
-        }
-      });
-    }
-  }
   ast.unions.forEach((union, unionIndex) => {
     if (union.partners.length !== 2) return;
     const [a, b] = union.partners;
     // Marriage lines are horizontal. Partners in different
     // generations connect at the lower partner's row, where the
     // upper partner's stretched box reaches.
-    const lowerMain = Math.max(mainOf(a), mainOf(b)) + (partnerLaneOffset.get(unionIndex) ?? 0);
+    const lowerMain = Math.max(mainOf(a), mainOf(b));
     const points = [toXY(cross.get(a)!, lowerMain), toXY(cross.get(b)!, lowerMain)];
     edges.push({ kind: "partner", unionIndex, style: union.status, points });
   });
@@ -1608,7 +1627,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     b: { x: number; y: number },
     node: LayoutNode,
   ): boolean => {
-    const margin = 2;
+    const margin = -8;
     if (a.x === b.x) {
       return (
         a.x > node.x + margin &&
@@ -1638,7 +1657,7 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           (node) => !exempt.has(node.person.id) && segmentHitsNode(a, b, node),
         );
         if (blockers.length > 0) {
-          const clearance = 10;
+          const clearance = 16;
           let detour: { x: number; y: number }[];
           if (a.x === b.x) {
             // Detour around every blocking box in one straight channel,
