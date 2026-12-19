@@ -756,7 +756,9 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           const hi = Math.max(...partnerCrosses);
           const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
           let trunk = Math.max(lo, Math.min(hi, childCentre));
-          if (children.length > 1) {
+          // Never snap a single parent's trunk away from their centre:
+          // the vertical line must leave the person unshifted.
+          if (children.length > 1 && partnerCrosses.length > 1) {
             let nearest: number | null = null;
             for (const child of children) {
               const childCross = cross.get(child)!;
@@ -1521,20 +1523,17 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     const union = ast.unions[unionIndex];
     const j = junction(unionIndex);
     let trunkCross = j.crossPos;
-    const elbow =
-      union.partners.length === 2 && mainOf(union.partners[0]!) !== mainOf(union.partners[1]!);
-    const span = elbow
-      ? union.partners.map((partner) => cross.get(partner)!)
-      : union.partners.flatMap((partner) => [
-          cross.get(partner)! - crossExtentOf(partner) / 2,
-          cross.get(partner)! + crossExtentOf(partner) / 2,
-        ]);
+    // The trunk drops from the partners' centres span only: for a
+    // single parent that is exactly their centre, so the vertical
+    // line is never offset from the person it leaves.
+    const span = union.partners.map((partner) => cross.get(partner)!);
     // The trunk may drop anywhere along the marriage line: put it
     // over the children's centre, clamped to the partners' span,
     // snapped to a child's drop when close.
     const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
     trunkCross = Math.min(Math.max(childCentre, Math.min(...span)), Math.max(...span));
-    if (children.length > 1) {
+    // Never snap a single parent's trunk away from their centre.
+    if (children.length > 1 && union.partners.length > 1) {
       let nearest: number | null = null;
       for (const child of children) {
         const childCross = cross.get(child)!;

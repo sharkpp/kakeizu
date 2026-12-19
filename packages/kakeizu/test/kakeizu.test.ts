@@ -779,3 +779,23 @@ child bc of b1 + b2
     expect(cx("ac")).toBeLessThan(cx("bc"));
   });
 });
+
+describe("vertical line alignment", () => {
+  it("drops a single parent's trunk exactly from their centre", () => {
+    const src = `kakeizu 1
+person parent name="親"
+person a name="子A"
+person b name="子B"
+person c name="子C"
+child a of parent
+child b of parent
+child c of parent
+`;
+    const layout = renderKakeizu(src).layout!;
+    const parent = layout.nodes.find((n) => n.person.id === "parent")!;
+    for (const edge of layout.edges.filter((e) => e.kind === "child")) {
+      expect(edge.points[0].x).toBeCloseTo(parent.cx, 5);
+      expect(edge.points[1].x).toBeCloseTo(parent.cx, 5);
+    }
+  });
+});
