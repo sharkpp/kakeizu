@@ -95,6 +95,12 @@ function setDirective(source: string, key: string, value: string): string {
   return lines.join("\n");
 }
 
+/** Read a directive value straight from the source (stays in sync while a heavy render is debounced). */
+function getDirective(source: string, key: string): string | undefined {
+  const match = source.match(new RegExp(`^\\s*${key}\\s+(\\S+)`, "m"));
+  return match?.[1];
+}
+
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -162,6 +168,14 @@ export default function App() {
   const [source, setSource] = useState<string>(
     () => localStorage.getItem(STORAGE_KEY) ?? SAMPLES[0].source,
   );
+  // The source the preview/diagnostics currently reflect. For heavy trees
+  // (a render taking >=80ms, e.g. the Shotoku sample) this lags typing by a
+  // short debounce so keystrokes never block on a ~1s layout; light trees
+  // update immediately as before.
+  const [renderSource, setRenderSource] = useState<string>(
+    () => localStorage.getItem(STORAGE_KEY) ?? SAMPLES[0].source,
+  );
+  const lastRenderMsRef = useRef(0);
   const [sampleId, setSampleId] = useState(SAMPLES[0].id);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>("edit");
   const [uiTheme, setUiTheme] = useState<UiTheme>(
@@ -226,7 +240,23 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const result = useMemo(() => renderKakeizu(source), [source]);
+  useEffect(() => {
+    if (source === renderSource) return;
+    if (lastRenderMsRef.current < 80) {
+      setRenderSource(source);
+      return;
+    }
+    const timer = setTimeout(() => setRenderSource(source), 350);
+    return () => clearTimeout(timer);
+  }, [source, renderSource]);
+
+  const result = useMemo(() => {
+    const started = performance.now();
+    const rendered = renderKakeizu(renderSource);
+    lastRenderMsRef.current = performance.now() - started;
+    return rendered;
+  }, [renderSource]);
+  const previewStale = source !== renderSource;
   const errors = result.diagnostics.filter((d) => d.severity === "error");
   const warnings = result.diagnostics.filter((d) => d.severity === "warning");
   const lineCount = source.split("\n").length;
@@ -350,16 +380,25 @@ export default function App() {
     }
   };
 
+  // Exports must never ship the debounced (stale) preview: flush first.
+  const freshResult = () => {
+    if (!previewStale) return result;
+    setRenderSource(source);
+    return renderKakeizu(source);
+  };
+
   const downloadSvg = () => {
-    if (!result.svg) return;
-    downloadBlob(new Blob([result.svg], { type: "image/svg+xml" }), "kakeizu.svg");
+    const current = freshResult();
+    if (!current.svg) return;
+    downloadBlob(new Blob([current.svg], { type: "image/svg+xml" }), "kakeizu.svg");
   };
 
   const downloadPng = async () => {
-    if (!result.svg) return;
+    const current = freshResult();
+    if (!current.svg) return;
     const scale = 2;
     const image = new Image();
-    const svgUrl = URL.createObjectURL(new Blob([result.svg], { type: "image/svg+xml" }));
+    const svgUrl = URL.createObjectURL(new Blob([current.svg], { type: "image/svg+xml" }));
     try {
       await new Promise<void>((resolve, reject) => {
         image.onload = () => resolve();
@@ -367,8 +406,8 @@ export default function App() {
         image.src = svgUrl;
       });
       const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(result.width * scale);
-      canvas.height = Math.ceil(result.height * scale);
+      canvas.width = Math.ceil(current.width * scale);
+      canvas.height = Math.ceil(current.height * scale);
       const context = canvas.getContext("2d");
       if (!context) return;
       context.scale(scale, scale);
@@ -380,10 +419,10 @@ export default function App() {
     }
   };
 
-  const direction = result.ast?.direction ?? "top-down";
-  const theme = result.ast?.theme ?? "default";
-  const notation = result.ast?.notation ?? "standard";
-  const writing = result.ast?.writing ?? "horizontal";
+  const direction = getDirective(source, "direction") ?? result.ast?.direction ?? "top-down";
+  const theme = getDirective(source, "theme") ?? result.ast?.theme ?? "default";
+  const notation = getDirective(source, "notation") ?? result.ast?.notation ?? "standard";
+  const writing = getDirective(source, "writing") ?? result.ast?.writing ?? "horizontal";
 
   return (
     <div className="app">
@@ -542,6 +581,7 @@ export default function App() {
             />
           </div>
           <div className="diagnostics" aria-live="polite">
+            {previewStale && <p className="diag-note">入力が止まるとプレビューを更新します…</p>}
             {result.diagnostics.length === 0 ? (
               <p className="diag-ok">
                 <IconCheck size={15} aria-hidden />
