@@ -495,9 +495,8 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           const fromGen = Math.min(...partnerGens);
           const own = new Set([...union.partners, ...children]);
           for (const child of children) {
-            // A single child's trunk snaps to the child, so that is the
-            // channel to clear; otherwise the trunk is at the centre.
-            const trunkCross = children.length === 1 ? cross.get(child)! : unionCentre(unionIndex);
+            // The trunk drops from the couple's centre.
+            const trunkCross = unionCentre(unionIndex);
             const childGen = generation.get(child)!;
             for (const id of inComponent) {
               if (own.has(id)) continue;
@@ -753,31 +752,12 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
           }
         }
         const trunkByUnion = new Map<number, number>();
-        for (const [unionIndex, children] of childrenOfUnion) {
+        for (const [unionIndex] of childrenOfUnion) {
           if (partnersInComponent[unionIndex].length === 0) continue;
-          // The trunk may drop anywhere along the marriage line, so
-          // put it over the children's centre (clamped to the
-          // partners' span) instead of forcing the union centre.
+          // The trunk drops from the couple's centre (the midpoint of
+          // the partners; a single parent's own centre).
           const partnerCrosses = partnersInComponent[unionIndex].map((p) => cross.get(p)!);
-          const lo = Math.min(...partnerCrosses);
-          const hi = Math.max(...partnerCrosses);
-          const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
-          let trunk = Math.max(lo, Math.min(hi, childCentre));
-          // Never snap a single parent's trunk away from their centre:
-          // the vertical line must leave the person unshifted.
-          if (children.length > 1 && partnerCrosses.length > 1) {
-            let nearest: number | null = null;
-            for (const child of children) {
-              const childCross = cross.get(child)!;
-              if (
-                Math.abs(childCross - trunk) <= 20 &&
-                (nearest === null || Math.abs(childCross - trunk) < Math.abs(nearest - trunk))
-              ) {
-                nearest = childCross;
-              }
-            }
-            if (nearest !== null) trunk = nearest;
-          }
+          const trunk = partnerCrosses.reduce((sum, v) => sum + v, 0) / partnerCrosses.length;
           trunkByUnion.set(unionIndex, trunk);
         }
         const laneOffset = new Map<number, number>();
@@ -1540,39 +1520,14 @@ export function layoutKakeizu(ast: Ast, options: LayoutOptions = {}): Layout {
     }
   }
 
-  // Trunk position per union: from the centre, snapped to a child's
-  // drop when it is close, so the bus does not jog a few pixels and
-  // come straight back. A single child gets a straight drop whenever
-  // the child's centre is over the partners' span.
+  // The trunk drops from the couple's centre: the midpoint of the
+  // partners (a single parent's own centre), never shifted toward
+  // the children.
   const trunkCrossByUnion = new Map<number, number>();
-  for (const [unionIndex, children] of childrenOfUnion) {
+  for (const [unionIndex] of childrenOfUnion) {
     const union = ast.unions[unionIndex];
-    const j = junction(unionIndex);
-    let trunkCross = j.crossPos;
-    // The trunk drops from the partners' centres span only: for a
-    // single parent that is exactly their centre, so the vertical
-    // line is never offset from the person it leaves.
-    const span = union.partners.map((partner) => cross.get(partner)!);
-    // The trunk may drop anywhere along the marriage line: put it
-    // over the children's centre, clamped to the partners' span,
-    // snapped to a child's drop when close.
-    const childCentre = children.reduce((sum, c) => sum + cross.get(c)!, 0) / children.length;
-    trunkCross = Math.min(Math.max(childCentre, Math.min(...span)), Math.max(...span));
-    // Never snap a single parent's trunk away from their centre.
-    if (children.length > 1 && union.partners.length > 1) {
-      let nearest: number | null = null;
-      for (const child of children) {
-        const childCross = cross.get(child)!;
-        if (
-          Math.abs(childCross - trunkCross) <= 20 &&
-          (nearest === null || Math.abs(childCross - trunkCross) < Math.abs(nearest - trunkCross))
-        ) {
-          nearest = childCross;
-        }
-      }
-      if (nearest !== null) trunkCross = nearest;
-    }
-    trunkCrossByUnion.set(unionIndex, trunkCross);
+    const crosses = union.partners.map((partner) => cross.get(partner)!);
+    trunkCrossByUnion.set(unionIndex, crosses.reduce((sum, v) => sum + v, 0) / crosses.length);
   }
 
   // Auxiliary parent links enter the child's box offset from the

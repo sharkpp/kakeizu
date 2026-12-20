@@ -866,3 +866,23 @@ person b name="乙" birth=1520 death=1600
     expect(result.svg).toBeNull();
   });
 });
+
+describe("couple-centre trunk", () => {
+  it("drops the child trunk from the couple's centre", () => {
+    const src = `kakeizu 1
+person father name="父"
+person mother name="母"
+person a name="子A"
+person b name="子B"
+union father + mother
+child a of father + mother
+child b of father + mother
+`;
+    const layout = renderKakeizu(src).layout!;
+    const nodes = new Map(layout.nodes.map((n) => [n.person.id, n]));
+    const centre = (nodes.get("father")!.cx + nodes.get("mother")!.cx) / 2;
+    for (const edge of layout.edges.filter((e) => e.kind === "child")) {
+      expect(edge.points[0].x).toBeCloseTo(centre, 5);
+    }
+  });
+});
