@@ -1,0 +1,11 @@
+{
+  // Cloudflare Workers (Static Assets) でプレイグランドを公開する設定。
+  // 手順は docs/deploy-cloudflare.md を参照。
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kakeizu",
+  "compatibility_date": "2026-12-20",
+  "assets": {
+    "directory": "./apps/playground/dist",
+    "not_found_handling": "single-page-application",
+  },
+}
