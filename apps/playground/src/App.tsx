@@ -31,6 +31,7 @@ import {
   IconMoon,
   IconShare,
   IconSitemap,
+  IconX,
   IconSun,
   IconZoomIn,
   IconZoomOut,
@@ -636,7 +637,7 @@ export default function App() {
                     aria-label="変換レポートを閉じる"
                     onClick={() => setGedcomReport(null)}
                   >
-                    ×
+                    <IconX size={16} aria-hidden />
                   </button>
                 </p>
                 {gedcomReport.warnings.map((w, i) => (
