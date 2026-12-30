@@ -3,3 +3,4 @@ dist/
 .kakeizu/
 *.tsbuildinfo
 .DS_Store
+.wrangler/
