@@ -1,0 +1,54 @@
+name: Re-render share thumbnail
+
+# The Worker publishes a browser-generated provisional thumbnail at once,
+# then dispatches this workflow; CI re-renders from the source and PUTs
+# the authoritative PNG back, replacing the provisional one.
+# See docs/share-thumbnail.md.
+on:
+  repository_dispatch:
+    types: [kakeizu-share]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: share-og
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # .npmrc routes installs through Takumi Guard.
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:lib
+      - name: Ensure Japanese font
+        run: |
+          fc-list | grep -qi "noto sans jp" || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq fonts-noto-cjk
+          }
+      - name: Render and replace thumbnail
+        env:
+          SHARE_ID: ${{ github.event.client_payload.id }}
+          SOURCE_B64: ${{ github.event.client_payload.source_b64 }}
+          SHARE_API_URL: ${{ vars.SHARE_API_URL }}
+          SHARE_CALLBACK_SECRET: ${{ secrets.SHARE_CALLBACK_SECRET }}
+        run: |
+          set -euo pipefail
+          case "$SHARE_ID" in
+            *[!0-9a-f]*|"") echo "invalid share id"; exit 1 ;;
+          esac
+          [ "${#SHARE_ID}" -eq 24 ] || { echo "invalid share id"; exit 1; }
+          printf '%s' "$SOURCE_B64" | base64 -d > /tmp/source.kakeizu
+          node tools/render-share-og.mjs --source-file /tmp/source.kakeizu --out /tmp/og.png
+          curl -fsS -X PUT \
+            -H "Authorization: Bearer $SHARE_CALLBACK_SECRET" \
+            -H "Content-Type: image/png" \
+            --data-binary @/tmp/og.png \
+            "$SHARE_API_URL/api/shares/$SHARE_ID/og"

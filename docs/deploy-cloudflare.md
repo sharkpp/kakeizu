@@ -1,8 +1,9 @@
 # Cloudflare Workers で公開する
 
-プレイグランド（`apps/playground`）を Cloudflare Workers の
-Static Assets として公開する手順。静的ファイル配信のみで、
-Worker スクリプトは不要。無料枠で公開できる。
+プレイグランド（`apps/playground`）と共有サービス
+（`worker/src/index.ts`）を 1 つの Cloudflare Worker として公開する手順。
+静的ファイルは Static Assets、共有 API とサムネイル配信は Worker が担う。
+無料枠で公開できる。
 
 ## 前提
 
@@ -25,14 +26,22 @@ Worker スクリプトは不要。無料枠で公開できる。
    npx wrangler login
    ```
 
-3. デプロイする。設定はリポジトリ直下の `wrangler.jsonc`
+3. 共有サービス用の KV 名前空間を作り、発行された id を
+   `wrangler.jsonc` の `kv_namespaces` に入れる。
+   シークレットの登録は `docs/share-thumbnail.md` のセットアップ参照。
+
+   ```sh
+   npx wrangler kv namespace create SHARES
+   ```
+
+4. デプロイする。設定はリポジトリ直下の `wrangler.jsonc`
    （Worker 名 `kakeizu`、配信対象 `apps/playground/dist`）。
 
    ```sh
    npx wrangler deploy
    ```
 
-4. 出力される URL
+5. 出力される URL
    `https://kakeizu.<アカウントのサブドメイン>.workers.dev`
    を開いて確認する。
 
@@ -49,9 +58,7 @@ Worker スクリプトは不要。無料枠で公開できる。
   リポジトリを接続すると、push のたびに自動ビルド・デプロイできる。
   ビルドコマンドは `npm run build`、デプロイコマンドは
   `npx wrangler deploy`。
-- **共有サムネイル（OG 画像）**: この公開だけでは共有ごとの
-  サムネイルは出ない（共有リンクはフラグメント方式のため）。
-  必要になったら `docs/share-thumbnail.md` の受付 Worker 構成を
-  追加する。その場合も同じ Cloudflare アカウントでよい。
+- **共有サムネイル（OG 画像）**: 同じ Worker が共有 API も担う。
+  KV とシークレットの設定は `docs/share-thumbnail.md` 参照。
 - Wrangler は `npx` 経由で都度取得する（devDependency には入れていない）。
   npm の取得はプロジェクトの `.npmrc` により Takumi Guard 経由になる。

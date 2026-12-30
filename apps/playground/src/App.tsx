@@ -38,13 +38,7 @@ import {
 } from "@tabler/icons-react";
 import { importGedcom, renderKakeizu, type GedcomImportReport } from "kakeizu";
 import { SAMPLES } from "./samples";
-import {
-  decodeSource,
-  encodedSourceFromLocation,
-  fetchShareStatus,
-  requestShare,
-  shareUrl,
-} from "./share";
+import { decodeSource, encodedSourceFromLocation, requestShare, shareUrl } from "./share";
 
 const STORAGE_KEY = "kakeizu-playground:source";
 const THEME_KEY = "kakeizu-playground:ui-theme";
@@ -346,38 +340,84 @@ export default function App() {
     }
   };
 
+  /** 1200x630 OG card PNG (base64), matching the CI-rendered card layout. */
+  const makeOgPngBase64 = async (): Promise<string> => {
+    const current = renderKakeizu(source, { title: false });
+    if (!current.svg || !current.ast) throw new Error("描画できないため共有できません");
+    const title = current.ast.title ?? "家系図";
+    const description = `${current.ast.persons.length}人の家系図（Kakeizu Playgroundで作成）`;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 630;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvasが使えません");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, 1200, 630);
+    context.fillStyle = "#1c2430";
+    context.font = "600 40px 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif";
+    context.fillText(title, 48, 68, 820);
+    context.fillStyle = "#5b6672";
+    context.font = "20px 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif";
+    context.fillText(description, 48, 100, 1104);
+    context.fillStyle = "#2b6cb0";
+    context.fillRect(0, 116, 1200, 3);
+    context.fillStyle = "#5b6672";
+    context.font = "18px 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif";
+    context.fillText("Kakeizu Playground — テキストで家系図を書く", 48, 600);
+    const image = new Image();
+    const svgUrl = URL.createObjectURL(new Blob([current.svg], { type: "image/svg+xml" }));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("SVGの読み込みに失敗"));
+        image.src = svgUrl;
+      });
+      const scale = Math.min(1128 / current.width, 440 / current.height, 2);
+      const width = current.width * scale;
+      const height = current.height * scale;
+      context.drawImage(image, (1200 - width) / 2, 132 + (440 - height) / 2, width, height);
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("PNGの生成に失敗しました");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+
   const copyShareLink = async () => {
-    const apiUrl = import.meta.env.VITE_SHARE_API_URL;
-    if (!apiUrl) {
-      // Fragment link: instant, no server, but no per-share OG thumbnail.
+    // Same-origin API when served by the Worker; VITE_SHARE_API_URL overrides.
+    const apiUrl =
+      import.meta.env.VITE_SHARE_API_URL ??
+      (location.protocol === "http:" || location.protocol === "https:" ? "" : undefined);
+    if (apiUrl === undefined) {
       const url = await shareUrl(source);
       history.replaceState(null, "", url);
       await copyText(url, "共有リンクをコピーしました（ソースはURLの中に含まれます）");
       return;
     }
-    // Share service: a public page + OG thumbnail generated in CI.
     const confirmed = window.confirm(
       "共有ページとサムネイル画像が公開されます。家系図の内容（名前・生没年など）も公開されるので、個人情報を含む場合は注意してください。続けますか？",
     );
     if (!confirmed) return;
     try {
-      setNotice("サムネイル付き共有リンクを生成しています…");
-      const token = await turnstileToken();
-      let status = await requestShare(apiUrl, source, token);
-      for (let attempt = 0; status.status !== "ready" && attempt < 36; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        status = await fetchShareStatus(apiUrl, status.id);
-        if (status.status !== "ready") {
-          setNotice(`サムネイルを生成中です…（${(attempt + 1) * 5}秒経過、通常1〜3分）`);
-        }
-      }
-      if (status.status === "ready") {
-        await copyText(status.url, "サムネイル付き共有リンクをコピーしました");
-      } else {
-        setNotice(`生成に時間がかかっています。少し待ってから開いてください: ${status.url}`);
-      }
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "共有に失敗しました");
+      setNotice("サムネイル付き共有リンクを作成しています…");
+      const [token, png] = await Promise.all([turnstileToken(), makeOgPngBase64()]);
+      const status = await requestShare(apiUrl, source, png, token);
+      await copyText(status.url, "サムネイル付き共有リンクをコピーしました");
+    } catch {
+      // API unreachable (e.g. static hosting): fall back to a fragment link.
+      const url = await shareUrl(source);
+      history.replaceState(null, "", url);
+      await copyText(
+        url,
+        "共有リンクをコピーしました（サムネイルなし・ソースはURLの中に含まれます）",
+      );
     }
   };
 

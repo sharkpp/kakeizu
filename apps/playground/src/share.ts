@@ -99,27 +99,30 @@ export async function shareUrl(source: string): Promise<string> {
 
 export interface ShareStatus {
   id: string;
-  status: "ready" | "pending";
+  status: "ready";
   url: string;
+  /** True once CI has re-rendered and replaced the provisional thumbnail. */
+  verified: boolean;
 }
 
 /**
- * Ask the share service (docs/share-thumbnail.md) to generate a public
- * share page with an OG thumbnail. Generation happens in CI, so a fresh
- * share is "pending" for a minute or two; poll with fetchShareStatus.
+ * Create a public share page with an OG thumbnail (docs/share-thumbnail.md).
+ * The browser-generated PNG is published immediately as a provisional
+ * thumbnail; CI re-renders it from the source and replaces it minutes later.
  */
 export async function requestShare(
   apiUrl: string,
   source: string,
+  pngBase64: string,
   turnstileToken?: string,
 ): Promise<ShareStatus> {
   const response = await fetch(`${apiUrl.replace(/\/$/, "")}/api/shares`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source, turnstileToken }),
+    body: JSON.stringify({ source, png: pngBase64, turnstileToken }),
   });
-  const body = (await response.json()) as ShareStatus & { error?: string };
-  if (!response.ok && response.status !== 202) {
+  const body = (await response.json().catch(() => ({}))) as ShareStatus & { error?: string };
+  if (!response.ok) {
     throw new Error(body.error ?? `共有の受付に失敗しました (${response.status})`);
   }
   return body;

@@ -1,145 +1,96 @@
-# 共有リンクと OG サムネイルの設計
+# 共有リンクと OG サムネイル
 
 「共有リンクを作ると、SNS に投稿したときにニュースサイトのように
-リンク＋サムネイル（家系図の描画結果）が表示される」機能の設計。
+リンク＋サムネイル（家系図の描画結果）が表示される」機能。
 方針は **サーバーで処理する内容をできるだけ少なく、できるだけ安価に**。
 
-## 1. なぜ静的ホスティングだけではできないか
+## 構成（即時発行＋CI 差し替え）
 
-SNS のクローラは、投稿された URL の HTML を取得し、`<meta property="og:image">`
-の URL を別途取得してカードを作る。ここで制約が3つある。
-
-1. **URL フラグメント（`#s=...`）はサーバーに送られない**。プレイグランドの
-   現在の共有リンクはソースをフラグメントに圧縮して埋め込む方式で、
-   サーバー不要・即時・プライバシー面でも良いが、クローラからは
-   全共有が同じ `index.html` に見える。個別の `og:image` は出せない。
-2. **クエリ（`?s=...`）でも静的ホスティングは同じ HTML を返す**。
-   GitHub Pages にはサーバー側ロジックがないので、クエリごとに
-   meta タグを変えることはできない。
-3. **`og:image` に SVG は使えない**。X / Facebook / WhatsApp 等は
-   SVG のリンクプレビューを受け付けない。1200×630 の PNG（または JPEG）が
-   実質の標準で、絶対 URL の HTTPS が必要。
-
-つまり「共有ごとに異なる HTML（meta）と PNG」を、どこかで生成して
-公開 URL に置く必要がある。生成の置き場所で案が分かれる。
-
-## 2. 案の比較
-
-| 案                                | 構成                                                                               | 費用                                                      | 即時性             | 問題点                                             |
-| --------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------ | -------------------------------------------------- |
-| A. CI キュー生成（推奨）          | 小さな受付 Worker → GitHub Actions が PNG と共有ページを生成 → 静的公開            | ほぼ 0 円                                                 | 1〜3分待ち         | 待ち時間、濫用対策が要る                           |
-| B. クライアント生成＋アップロード | ブラウザが PNG を作り、Worker 経由で R2/KV に保存、Worker が meta 入り HTML を返す | ほぼ 0 円（R2 は支払い方法登録が要る）                    | 即時               | 保存先の管理、容量・削除ポリシー、アップロード濫用 |
-| C. エッジで都度生成               | Worker が SVG→PNG をラスタライズしてキャッシュ                                     | 無料枠の CPU 10ms/req では PNG 化が収まらない可能性が高い | 即時（初回は遅い） | 日本語フォント同梱、WASM ラスタライザのサイズ      |
-| D. サーバー常駐                   | VPS / コンテナで生成 API                                                           | 月額固定費                                                | 即時               | 方針に反する（最後の手段）                         |
-
-### 案 A（CI キュー）の内訳
-
-- **受付**: Cloudflare Workers 無料枠（10万リクエスト/日、CPU 10ms/req）。
-  やることは「サイズ検証 → ハッシュ計算 → 既存チェック → GitHub へ
-  `repository_dispatch`」だけで、10ms に十分収まる。保存は一切しない。
-- **生成**: 公開リポジトリの GitHub Actions は標準ランナーが無料。
-  ライブラリで SVG を描き、ランナーの Chrome で 1200×630 PNG に撮る
-  （ブラウザ描画と一致し、日本語フォントもランナー側で解決できる）。
-  `concurrency` で直列化すれば、それ自体がキューになる。
-- **公開**: 生成物（`s/<id>/index.html` + `og.png`）を専用の
-  `kakeizu-shares` リポジトリにコミットし、GitHub Pages で配信する。
-  プレイグランド本体のリポジトリと分けるのは、Pages が1リポジトリ1サイトで
-  あることと、共有物で本体の履歴を汚さないため。
-- **ID はコンテンツハッシュ**（SHA-256 の先頭24桁）。同じソースは同じ ID に
-  なり、生成済みなら即座に既存 URL を返す（冪等）。再生成も重複保存もない。
-
-### 案 B が次点である理由
-
-即時性は魅力だが、PNG とソースの保存先（R2/KV）を持つと
-「誰が・いつまで・どう消すか」という運用が付いてくる。
-家系図は個人情報の塊なので、保存するなら削除依頼の受け口も要る。
-案 A でも生成物は公開リポジトリに残るため削除対応自体は必要だが、
-実体が git 管理下のファイルなので、消す操作は通常のコミットで済む。
-
-## 3. 推奨構成（案 A）の流れ
+プレイグランドと共有サービスは同じ Cloudflare Worker
+（`worker/src/index.ts`）に同居する。
 
 ```
 プレイグランド
-  │  POST /api/shares { source }        ← Turnstile トークン付き
+  │  POST /api/shares { source, png }   ← ブラウザが 1200x630 PNG を生成
   ▼
-受付 Worker（Cloudflare Workers 無料枠、保存なし）
-  │  検証（32KB上限）→ id = sha256(source)[:24]
-  │  既存チェック: HEAD https://…/s/<id>/  → あれば {status:"ready", url}
-  │  なければ repository_dispatch（client_payload に id とソース）
+Worker（Static Assets + KV）
+  │  検証（ソース32KB・人物500人・PNG寸法）→ id = sha256(source)[:24]
+  │  KV に保存して共有 URL を即発行（仮サムネイル公開）
+  │  同時に repository_dispatch で GitHub Actions を起動
   ▼
-GitHub Actions（kakeizu-shares、concurrency で直列キュー）
-  │  ライブラリで描画 → Chrome で 1200×630 PNG
-  │  s/<id>/index.html（og meta + プレイグランドへリダイレクト）と og.png をコミット
+GitHub Actions（.github/workflows/share-og.yml、concurrency で直列）
+  │  ライブラリで描画 → Chrome で 1200x630 PNG（tools/render-share-og.mjs）
+  │  PUT /api/shares/<id>/og（Bearer シークレット）で差し替え
   ▼
-GitHub Pages（kakeizu-shares）
-     https://sharkpp.github.io/kakeizu-shares/s/<id>/
+Worker が verified=true にし、og:image の URL を ?v=2 に切り替える
 ```
 
-プレイグランドは `GET /api/shares/<id>` を数秒間隔でポーリングし、
-`ready` になったら共有 URL をコピーできるようにする。
-生成中でもフラグメント方式のリンクは即座に使えるので、
-「すぐ渡す用」と「SNS 用」の2種類を併記するのが実用的。
+- `GET /s/<id>/` — OG メタ入り HTML（クローラ用）。人間は
+  プレイグランド（ソース入りフラグメント）へリダイレクト。
+- `GET /s/<id>/og.png` — KV の PNG。差し替え後は `?v=2` で参照される
+  ので、仮画像をキャッシュしたクローラも再取得で正式版になる。
+- ID はコンテンツハッシュ。同じソースは同じ URL（冪等）。
+- API に届かない環境（静的ホスティング等）では、プレイグランドは
+  従来のフラグメント共有リンクに自動でフォールバックする。
 
-`repository_dispatch` の `client_payload` は 64KB 未満・トップレベル
-10プロパティまでという制限があるため、ソース上限は 32KB
-（base64 化して約43KB）に設定する。家系図テキストとしては十分大きい。
+なぜこの形か:
 
-## 4. 濫用・安全対策
+- 静的ホスティングだけでは共有ごとの OG メタ／PNG を出せない
+  （フラグメントはサーバーに届かず、og:image に SVG は使えない）。
+- Worker 無料枠の CPU 10ms/回では PNG 化（resvg 等）が収まらないため、
+  サーバー描画はしない。ブラウザ生成なら即時で無料。
+- ブラウザ生成 PNG はソースと一致する保証がないため、CI が
+  ソースから描き直して数分後に差し替える。任意画像が公開される窓は
+  その数分だけに限定される。
+- 保存先は KV（無料枠: 保存1GB・書き込み1000回/日）。削除は
+  KV のキーを消すだけできれいに消える。
 
-匿名で CI を起動できる口は、そのままでは Actions の無料枠を
-焼く攻撃や、公開リポジトリへの不適切コンテンツ投稿に使える。最低限:
+## 濫用・安全対策
 
-- **Turnstile**（無料、チャレンジ無制限）をプレイグランドに組み込み、
-  Worker で検証する。
-- **レート制限**: Cloudflare のレート制限ルールで IP ごとに
-  例えば 10回/分・100回/日。Worker 内に状態は持たない。
-- **サイズ・件数上限**: ソース 32KB、人物数上限（例: 500人）を
-  Worker と CI の両方で検証。パースエラーになるソースは CI で生成しない。
-- **コンテンツハッシュ ID**: 同じ内容の再送は生成をスキップする。
-- **公開の明示**: 共有ページとサムネイル、ソース自体が公開されることを
-  送信前に UI で確認させる（家系図は個人情報のため必須）。
-- **削除**: 問題のある共有は `s/<id>/` を消すコミットで対応。
-  履歴に残る点は案 B のオブジェクトストレージより弱いので、
-  定期的に shares リポジトリの履歴を squash する運用も検討する。
+- **Turnstile**（任意）: `TURNSTILE_SECRET` を設定すると共有に必須。
+  プレイグランド側は `VITE_TURNSTILE_SITE_KEY` で有効化。
+- **レート制限**: Cloudflare のレート制限ルールで `/api/shares` を
+  IP ごとに例えば 10回/分・100回/日に制限する（ダッシュボード設定）。
+- **上限**: ソース 32KB、人物 500人、PNG は 1200x630・2MB まで。
+  パースエラーのソースは受け付けない。
+- **公開の明示**: 送信前に UI で「内容が公開される」ことを確認させる
+  （家系図は個人情報のため必須）。
+- **削除**: `npx wrangler kv key delete --binding SHARES "share:<id>"`
+  と `"og:<id>"`。削除依頼の受け口は運用で用意する。
 
-## 5. 費用見積もり
+## 費用
 
 | 項目               | 想定                              | 費用                   |
 | ------------------ | --------------------------------- | ---------------------- |
-| Cloudflare Workers | 受付と状態確認のみ                | 無料枠内（10万req/日） |
+| Cloudflare Workers | 静的配信＋受付・配信              | 無料枠内（10万req/日） |
+| Workers KV         | 共有1件あたり PNG+ソース          | 無料枠内（保存1GB）    |
 | Turnstile          | 共有ボタン押下時のみ              | 無料                   |
 | GitHub Actions     | 公開リポジトリ、1共有あたり1〜2分 | 無料（標準ランナー）   |
-| GitHub Pages       | 静的配信                          | 無料                   |
-| ドメイン           | `*.github.io` のままなら不要      | 0円                    |
 
-独自ドメインを付けると共有 URL が短く信頼感も上がるが、必須ではない。
+## セットアップ（デプロイ時の手作業）
 
-## 6. 実装状態と残作業
+1. KV 名前空間を作り、発行された id を `wrangler.jsonc` に入れる。
 
-このリポジトリには雛形を用意してある（未デプロイ）。
+   ```sh
+   npx wrangler kv namespace create SHARES
+   ```
 
-- `share-service/worker/` — 受付 Worker（TypeScript、依存なし）
-- `share-service/shares-repo/` — `kakeizu-shares` リポジトリに置く
-  ワークフローと生成スクリプト
-- プレイグランドは `VITE_SHARE_API_URL` が設定されている場合のみ
-  共有 API を使う。未設定なら従来のフラグメント方式だけが動く。
+2. Worker のシークレットを登録する。
 
-デプロイに必要な手作業（アカウント操作のため自動化していない）:
+   ```sh
+   npx wrangler secret put GITHUB_TOKEN          # repository_dispatch 用 PAT
+   npx wrangler secret put SHARE_CALLBACK_SECRET # 任意の長いランダム文字列
+   npx wrangler secret put TURNSTILE_SECRET      # 任意
+   ```
 
-1. GitHub に公開リポジトリ `kakeizu`（本体）と `kakeizu-shares` を作る。
-2. `kakeizu-shares` に `share-service/shares-repo/` の中身を置き、
-   Pages を有効化する（main ブランチ / ルート）。
-3. fine-grained PAT（`kakeizu-shares` の Contents: write のみ）を作り、
-   Worker の secret に登録する。
-4. Cloudflare で Turnstile ウィジェットを作り、サイトキーと
-   シークレットキーを設定する。
-5. Worker をデプロイし、プレイグランドのビルドに
-   `VITE_SHARE_API_URL` と `VITE_TURNSTILE_SITE_KEY` を渡す。
+   `GITHUB_TOKEN` は fine-grained PAT で対象リポジトリの
+   Contents: write（dispatch に必要）だけに絞る。
 
-## 7. 将来の選択肢
+3. GitHub リポジトリ側に登録する。
+   - Secret `SHARE_CALLBACK_SECRET`（Worker と同じ値）
+   - Variable `SHARE_API_URL`（例: `https://kakeizu.<sub>.workers.dev`）
 
-- 共有数が増えて待ち時間が問題になったら、案 B（クライアント生成 PNG の
-  アップロード＋R2）へ移行できる。共有 URL の形（`/s/<id>/`）を
-  最初から揃えておけば、既存リンクは壊れない。
-- ライブラリを npm 公開すれば、CI は本体リポジトリの checkout なしに
-  `npm ci` だけで描画できるようになり、生成が速くなる。
+4. デプロイする（`docs/deploy-cloudflare.md`）。
+   Turnstile を使う場合はビルド時に `VITE_TURNSTILE_SITE_KEY` を渡す。
+
+シークレット未設定でも共有自体は動く（仮サムネイルのままになる）。
