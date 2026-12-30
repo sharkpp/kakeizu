@@ -31,7 +31,7 @@
   "devEngines": {
     "packageManager": {
       "name": "npm",
-      "version": ">=10.9.4 <12",
+      "version": ">=10.9.2 <12",
       "onFail": "download"
     }
   }
