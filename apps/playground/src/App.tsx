@@ -18,6 +18,9 @@ import {
 } from "react-aria-components";
 import {
   IconAlertTriangle,
+  IconBrandGithub,
+  IconHelp,
+  IconLicense,
   IconArrowsMaximize,
   IconCheck,
   IconChevronDown,
@@ -178,6 +181,7 @@ export default function App() {
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [gedcomReport, setGedcomReport] = useState<GedcomImportReport | null>(null);
+  const [dialog, setDialog] = useState<"help" | "licenses" | null>(null);
   const gedcomInputRef = useRef<HTMLInputElement>(null);
 
   const importGedcomFile = async (file: File) => {
@@ -581,6 +585,20 @@ export default function App() {
           >
             <IconCopy size={17} aria-hidden /> ソース
           </Button>
+          <Button className="btn" onPress={() => setDialog("help")}>
+            <IconHelp size={17} aria-hidden /> ヘルプ
+          </Button>
+          <a
+            className="btn"
+            href="https://github.com/sharkpp/kakeizu"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <IconBrandGithub size={17} aria-hidden /> GitHub
+          </a>
+          <Button className="btn" onPress={() => setDialog("licenses")}>
+            <IconLicense size={17} aria-hidden /> ライセンス
+          </Button>
         </div>
       </header>
 
@@ -749,16 +767,179 @@ export default function App() {
 
       <footer className="footer">
         <span>
-          記述言語の仕様はライブラリの <code>SPEC.md</code> を参照。
           共有リンクはソースをURLに埋め込むので、個人情報を含む家系図の共有には注意してください。
         </span>
       </footer>
+
+      {dialog && (
+        <div className="dialog-backdrop" onClick={() => setDialog(null)}>
+          <div
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={dialog === "help" ? "記述言語のヘルプ" : "ライセンス"}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="dialog-header">
+              <h2>{dialog === "help" ? "記述言語のヘルプ" : "ライセンス"}</h2>
+              <Button className="btn icon-btn" aria-label="閉じる" onPress={() => setDialog(null)}>
+                <IconX size={18} />
+              </Button>
+            </div>
+            {dialog === "help" ? <HelpContent /> : <LicensesContent />}
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className="notice" role="status">
           <IconCheck size={16} aria-hidden /> {notice}
         </div>
       )}
+    </div>
+  );
+}
+
+function HelpContent() {
+  return (
+    <div className="dialog-body">
+      <p>
+        1行に1文を書きます。最初の行は <code>kakeizu 1</code>、<code>#</code>{" "}
+        から行末はコメントです。
+      </p>
+      <pre>{`kakeizu 1
+title "山田家"
+person taro name="山田 太郎" gender=male birth=1950-04-01 death=2020-01-02
+person hanako name="山田 花子" gender=female birth=1952
+person ichiro name="山田 一郎" gender=male birth=1978
+union taro + hanako status=married since=1975
+child ichiro of taro + hanako`}</pre>
+      <h3>人物</h3>
+      <p>
+        <code>person &lt;id&gt;</code> に属性を付けます。idは英数字と <code>_</code> <code>-</code>
+        。
+      </p>
+      <ul>
+        <li>
+          <code>name="…"</code> 表示名（省略時はid）、<code>reading="…"</code> ふりがな
+        </li>
+        <li>
+          <code>gender=male|female|other|unknown</code>
+        </li>
+        <li>
+          <code>birth</code> / <code>death</code> 日付（下記）
+        </li>
+        <li>
+          <code>note="…"</code> 備考、<code>badge="①"</code> 印、<code>emphasis=true</code> 強調
+        </li>
+        <li>
+          <code>color=#rrggbb</code> 色指定、<code>shape=square</code> 名前なしの小さい四角
+        </li>
+        <li>
+          <code>generation=0</code> 世代を固定
+        </li>
+      </ul>
+      <h3>関係</h3>
+      <ul>
+        <li>
+          <code>union a + b</code> 夫婦・パートナー。
+          <code>status=married|partner|divorced|separated|widowed</code>、<code>since</code> /{" "}
+          <code>until</code> で期間
+        </li>
+        <li>
+          <code>child c of a + b</code> 子供。
+          <code>relation=biological|adopted|step|foster</code>（実子・養子・継子・里子）、
+          <code>order=1</code> 兄弟順
+        </li>
+        <li>
+          <code>child c of a</code> 片親だけでも書けます
+        </li>
+      </ul>
+      <h3>日付</h3>
+      <p>
+        <code>1950</code>、<code>1950-04</code>、<code>1950-04-01</code> のほか、
+        <code>~1950</code>（頃）、<code>-2589</code>（紀元前）、<code>unknown</code>（不明）。
+      </p>
+      <h3>全体の設定</h3>
+      <ul>
+        <li>
+          <code>title "…"</code> 題名
+        </li>
+        <li>
+          <code>mode tree|timeline</code> 家系図／人物年表
+        </li>
+        <li>
+          <code>direction top-down|bottom-up|left-right|right-left</code> 向き
+        </li>
+        <li>
+          <code>notation standard|japanese|japanese-dotted</code> 線の表記
+        </li>
+        <li>
+          <code>writing horizontal|vertical</code> 横書き／縦書き
+        </li>
+        <li>
+          <code>theme default|monochrome|warm|cool</code>、<code>legend show|hide</code> 凡例
+        </li>
+      </ul>
+      <p>
+        詳しい仕様は{" "}
+        <a
+          href="https://github.com/sharkpp/kakeizu/blob/main/packages/kakeizu/SPEC.md"
+          target="_blank"
+          rel="noreferrer"
+        >
+          SPEC.md
+        </a>{" "}
+        を参照してください。GEDCOMファイルはツールバーの GEDCOM ボタンから取り込めます。
+      </p>
+    </div>
+  );
+}
+
+const LICENSES: { name: string; license: string; url: string }[] = [
+  {
+    name: "kakeizu（本体・ライブラリ）",
+    license: "MIT",
+    url: "https://github.com/sharkpp/kakeizu/blob/main/LICENSE",
+  },
+  {
+    name: "React / React DOM",
+    license: "MIT",
+    url: "https://github.com/facebook/react/blob/main/LICENSE",
+  },
+  {
+    name: "React Aria Components",
+    license: "Apache-2.0",
+    url: "https://github.com/adobe/react-spectrum/blob/main/LICENSE",
+  },
+  {
+    name: "Tabler Icons",
+    license: "MIT",
+    url: "https://github.com/tabler/tabler-icons/blob/main/LICENSE",
+  },
+];
+
+function LicensesContent() {
+  return (
+    <div className="dialog-body">
+      <p>このプレイグランドは次のオープンソースソフトウェアを利用しています。</p>
+      <ul className="license-list">
+        {LICENSES.map((item) => (
+          <li key={item.name}>
+            <a href={item.url} target="_blank" rel="noreferrer">
+              {item.name}
+            </a>
+            <span>{item.license}</span>
+          </li>
+        ))}
+      </ul>
+      <p>
+        ソースコードは{" "}
+        <a href="https://github.com/sharkpp/kakeizu" target="_blank" rel="noreferrer">
+          github.com/sharkpp/kakeizu
+        </a>{" "}
+        で公開しています。
+      </p>
     </div>
   );
 }
