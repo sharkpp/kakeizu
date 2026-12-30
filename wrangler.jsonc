@@ -1,28 +1,31 @@
 {
-  // Cloudflare Workers: プレイグランド（Static Assets）＋共有サービス。
-  // 手順は docs/deploy-cloudflare.md、共有の設計は docs/share-thumbnail.md。
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "kakeizu",
-  "main": "worker/src/index.ts",
-  "compatibility_date": "2026-12-30",
-  "assets": {
-    "directory": "./apps/playground/dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/s/*"],
-  },
-  "kv_namespaces": [
-    {
-      "binding": "SHARES",
-      // id は `npx wrangler kv namespace create SHARES` で発行して入れる。
-      "id": "REPLACE_WITH_KV_NAMESPACE_ID",
-    },
-  ],
-  "vars": {
-    "GITHUB_REPO": "sharkpp/kakeizu",
-  },
-  // secrets（wrangler secret put で登録、ここには書かない）:
-  //   GITHUB_TOKEN          … repository_dispatch 用 PAT
-  //   SHARE_CALLBACK_SECRET … CI がサムネイルを差し替えるための共有シークレット
-  //   TURNSTILE_SECRET      … 任意。設定すると共有に Turnstile が必須になる
+	// Cloudflare Workers: プレイグランド（Static Assets）＋共有サービス。
+	// 手順は docs/deploy-cloudflare.md、共有の設計は docs/share-thumbnail.md。
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "kakeizu",
+	"main": "worker/src/index.ts",
+	"compatibility_date": "2026-12-30",
+	"assets": {
+		"directory": "./apps/playground/dist",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*",
+			"/s/*"
+		],
+	},
+	"kv_namespaces": [
+		{
+			"binding": "SHARES",
+			// id は `npx wrangler kv namespace create SHARES` で発行して入れる。
+			"id": "1f83f587409a401ab73fe49688d6661f",
+		},
+	],
+	"vars": {
+		"GITHUB_REPO": "sharkpp/kakeizu",
+	},
+	// secrets（wrangler secret put で登録、ここには書かない）:
+	//   GITHUB_TOKEN          … repository_dispatch 用 PAT
+	//   SHARE_CALLBACK_SECRET … CI がサムネイルを差し替えるための共有シークレット
+	//   TURNSTILE_SECRET      … 任意。設定すると共有に Turnstile が必須になる
 }
