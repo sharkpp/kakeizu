@@ -3,7 +3,7 @@ import { defineConfig, lazyPlugins } from "vite-plus";
 
 // https://vite.dev/config/
 export default defineConfig({
-  // GitHub Pages serves the site under /kakeizu/.
+  // Subpath hosting (e.g. GitHub Pages under /kakeizu/) if ever needed.
   base: process.env.GITHUB_PAGES ? "/kakeizu/" : "/",
   resolve: {
     alias: {
