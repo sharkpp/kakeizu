@@ -122,6 +122,15 @@ interface TurnstileApi {
   reset: (widgetId: string) => void;
 }
 
+/** Preload the Turnstile script so token acquisition is not delayed. */
+function preloadTurnstile(): void {
+  if (!import.meta.env.VITE_TURNSTILE_SITE_KEY) return;
+  if ((window as { turnstile?: TurnstileApi }).turnstile) return;
+  const script = document.createElement("script");
+  script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+  document.head.appendChild(script);
+}
+
 /** Obtain a Turnstile token when a site key is configured. */
 async function turnstileToken(): Promise<string | undefined> {
   const sitekey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
@@ -203,6 +212,10 @@ export default function App() {
   const gutterRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    preloadTurnstile();
+  }, []);
 
   // A shared link wins over the autosave.
   useEffect(() => {
